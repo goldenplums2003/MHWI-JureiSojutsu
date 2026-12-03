@@ -29,6 +29,8 @@ if [ "$WHAT" = "test" ] || [ "$WHAT" = "all" ]; then
     ./out/hook_test.exe
     g++ $COMMON -o out/config_test.exe tests/config_test.cpp src/config.cpp src/keys.cpp
     ./out/config_test.exe
+    g++ $COMMON -o out/reader_test.exe tests/reader_test.cpp
+    ./out/reader_test.exe
 fi
 
 if [ "$WHAT" = "dll" ] || [ "$WHAT" = "all" ]; then

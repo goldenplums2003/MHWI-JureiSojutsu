@@ -42,7 +42,7 @@ using namespace game;
 
 namespace {
 
-const char* const kVersion = "1.0.1";
+const char* const kVersion = "1.0.2";
 
 HMODULE g_module = nullptr;
 std::wstring g_dir;
@@ -78,16 +78,15 @@ std::shared_ptr<const Config> Cfg()
     return g_cfg;
 }
 
-bool IsFatalis(std::uintptr_t m) { return m && Readable(m + kMonType, 4) && Rd<std::uint32_t>(m + kMonType) == kFatalis; }
-
 std::uintptr_t FindFatalis()
 {
-    const std::uintptr_t arr = P(P(pMonsterArray) + 0x38);
+    Reader rd;   // 128 格逐个读：同一块内存只问一次系统
+    const std::uintptr_t arr = rd.P(rd.P(pMonsterArray) + 0x38);
     if (!arr) return 0;
     for (int i = 0; i < 128; ++i) {
-        const std::uintptr_t c = P(arr + i * 8);
-        const std::uintptr_t m = c ? P(c + 0x138) : 0;
-        if (IsFatalis(m)) return m;
+        const std::uintptr_t c = rd.P(arr + i * 8);
+        const std::uintptr_t m = c ? rd.P(c + 0x138) : 0;
+        if (m && rd.Rd<std::uint32_t>(m + kMonType) == kFatalis) return m;
     }
     return 0;
 }
@@ -188,14 +187,32 @@ void UpdateSound(const Config& cfg)
 }
 
 // ---- 游戏线程里的钩子 ----
-void OnMainUpdate(hook::Ctx*)
+long long QpcNow()
+{
+    LARGE_INTEGER t;
+    ::QueryPerformanceCounter(&t);
+    return t.QuadPart;
+}
+double QpcMs(long long ticks)
+{
+    static const double freq = [] {
+        LARGE_INTEGER f;
+        ::QueryPerformanceFrequency(&f);
+        return (double)f.QuadPart;
+    }();
+    return ticks * 1000.0 / freq;
+}
+
+void MainUpdate(double& findMs)
 {
     ++g_frame;
     g_mainBeat = ::GetTickCount64();
     if (g_frame % 30 == 0) {
         // 每次都查怪物表：内存里残留的旧黑龙也算离开，新的一只从 P1 开始
         const std::uintptr_t m = g_fatalis.load();
+        const long long t0 = QpcNow();
         const std::uintptr_t f = FindFatalis();
+        findMs = QpcMs(QpcNow() - t0);
         if (f && f != m) {
             g_fatalis = f;
             g_missing = 0;
@@ -248,8 +265,23 @@ void OnMainUpdate(hook::Ctx*)
     if (every > 0 && g_frame % (std::uint64_t)every == 0 && g_fatalis.load()) DumpMonster(g_fatalis.load());
 }
 
+// 耗时监测：这个钩子跑在游戏主线程上，单次超过 2 毫秒就记一条（最多 20 条），排查卡顿用
+int g_slowLogs = 0;
+void OnMainUpdate(hook::Ctx*)
+{
+    const long long t0 = QpcNow();
+    double findMs = 0;
+    MainUpdate(findMs);
+    const double ms = QpcMs(QpcNow() - t0);
+    if (ms > 2.0 && g_slowLogs < 20) {
+        ++g_slowLogs;
+        Log("性能：主循环钩子耗时 %.2f ms（其中查找黑龙 %.2f ms）", ms, findMs);
+    }
+}
+
 bool OnThinkEm(hook::Ctx* c)
 {
+    if (!control::Monster()) return false;   // 每只怪每帧都进来：没在操控就什么都不读
     if (!control::OnThink(P(c->rcx + 8))) return false;
     return !control::CurrentConfig()->aiFilter;
 }
@@ -285,9 +317,10 @@ bool OnPlayerHit(hook::Ctx* c)
 
 void OnCamFollow(hook::Ctx* c)
 {
+    if (!control::Live()) return;
     const std::uintptr_t cam = c->rsi;
     const std::uintptr_t self = Self();
-    if (!control::Live() || !self || cam != P(self + kPlayerCamera) || !Writable(cam + kCamFollow, 12)) return;
+    if (!self || cam != P(self + kPlayerCamera) || !Writable(cam + kCamFollow, 12)) return;
     float p[3];
     if (!control::CameraFollow(cam, p)) return;
     Wr<float>(cam + kCamFollow, p[0]);
@@ -304,6 +337,8 @@ std::atomic<bool> g_listenerSwapped{false};
 
 void OnListener(hook::Ctx* c)
 {
+    // 没在操控、开头两条也记过了：不读
+    if (!control::Live() && g_listenerLogs.load() >= 2) { g_listenerSwapped = false; return; }
     const std::uintptr_t src = c->rcx;
     if (!Readable(src, sizeof(t_listener))) return;
     float v[9];

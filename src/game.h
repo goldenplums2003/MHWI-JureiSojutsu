@@ -108,6 +108,41 @@ template <class T> inline bool Wr(std::uintptr_t a, T v)
 }
 inline std::uintptr_t P(std::uintptr_t a) { return Rd<std::uintptr_t>(a); }
 
+// 一次连续读很多处（扫怪物表）时用：查过的可读区域记下来，落在里面的不再调 VirtualQuery。
+// VirtualQuery 是系统调用，每次约 1~2 微秒，扫一遍怪物表要几百次，会在主线程上积成一两毫秒的尖峰。
+// 只在一次扫描内有效，用完即弃
+class Reader {
+public:
+    bool Ok(std::uintptr_t a, std::size_t n)
+    {
+        for (const Range& r : r_)
+            if (a >= r.lo && a + n <= r.hi) return true;
+        if (a < 0x10000) return false;
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (!::VirtualQuery(reinterpret_cast<LPCVOID>(a), &mbi, sizeof(mbi))) return false;
+        if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
+        const std::uintptr_t lo = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress);
+        r_[next_] = {lo, lo + mbi.RegionSize};
+        next_ = (next_ + 1) % kRanges;
+        return a + n <= lo + mbi.RegionSize;
+    }
+    template <class T> T Rd(std::uintptr_t a)
+    {
+        T v{};
+        if (Ok(a, sizeof(T))) std::memcpy(&v, reinterpret_cast<const void*>(a), sizeof(T));
+        return v;
+    }
+    std::uintptr_t P(std::uintptr_t a) { return Rd<std::uintptr_t>(a); }
+
+private:
+    static constexpr int kRanges = 8;
+    struct Range {
+        std::uintptr_t lo = 0, hi = 0;
+    };
+    Range r_[kRanges];
+    int next_ = 0;
+};
+
 inline std::uintptr_t Self() { const std::uintptr_t m = P(pPlayerRoot); return m ? P(m + 0x50) : 0; }
 inline bool InScene() { return Self() != 0; }
 
