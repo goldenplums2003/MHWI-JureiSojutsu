@@ -89,16 +89,71 @@ void KeepRightStick(XINPUT_GAMEPAD& g, WORD keepButtons)
     g.wButtons = keep;
 }
 
-void Filter(XINPUT_STATE* s)
+// 组合键里的视图键（Share）、菜单键：单按在游戏里是开地图 / 菜单，组合键一按就会把地图打开。
+// 按下后先扣住最多 0.1 秒：期间整个组合按齐了就不给游戏；只点一下就松开，补发几次点按；
+// 按住超过 0.1 秒还没凑齐，照常给。组合里别的键（R3 等）照常立刻给游戏。做法和 Better-IN-Q 相同
+constexpr ULONGLONG kChordWindowMs = 100;
+constexpr int kPulsePolls = 4;
+struct Chord {
+    enum { kIdle, kPending, kFull, kPass } st = kIdle;
+    ULONGLONG t0 = 0;
+    WORD pend = 0;        // 扣住期间按过的视图键 / 菜单键
+    int pulse = 0;        // 还要补发几次点按
+    WORD pulseMask = 0;
+};
+Chord g_chord[XUSER_MAX_COUNT];
+
+void ResetChord(DWORD i)
+{
+    if (i < XUSER_MAX_COUNT) g_chord[i] = Chord{};
+}
+
+void HoldChordKeys(DWORD i, XINPUT_GAMEPAD& g)
+{
+    if (i >= XUSER_MAX_COUNT) return;
+    const unsigned combos[2] = {g_panelCombo.load(), g_toggleCombo.load()};
+    WORD w = 0;
+    for (unsigned c : combos) w |= (WORD)(c & (XINPUT_GAMEPAD_BACK | XINPUT_GAMEPAD_START));
+    Chord& p = g_chord[i];
+    if (!w) { p = Chord{}; return; }
+    const unsigned held = Mask(g);
+    const WORD down = g.wButtons & w;
+    bool full = false;   // 有一个带视图键 / 菜单键的组合整个按齐了
+    for (unsigned c : combos)
+        if (c && (c & w) && (held & c) == c) full = true;
+    const ULONGLONG now = ::GetTickCount64();
+    switch (p.st) {
+    case Chord::kIdle:
+        if (full) p.st = Chord::kFull;
+        else if (down) { p.st = Chord::kPending; p.t0 = now; p.pend = down; }
+        break;
+    case Chord::kPending:
+        p.pend |= down;
+        if (full) p.st = Chord::kFull;
+        else if (!down) { p.pulse = kPulsePolls; p.pulseMask = p.pend; p.st = Chord::kIdle; }   // 点一下就松：补发
+        else if (now - p.t0 > kChordWindowMs) p.st = Chord::kPass;
+        break;
+    case Chord::kFull:
+    case Chord::kPass:
+        if (!down) p.st = Chord::kIdle;
+        break;
+    }
+    if (p.st == Chord::kPending || p.st == Chord::kFull) g.wButtons &= ~w;
+    if (p.pulse > 0) { g.wButtons |= p.pulseMask; --p.pulse; }
+}
+
+void Filter(DWORD i, XINPUT_STATE* s)
 {
     XINPUT_GAMEPAD& g = s->Gamepad;
     if (g_block.load()) {   // 设置面板开着：全挡（面板自己用 ImGui 读手柄，不经过这里）
         g_muted = true;
+        ResetChord(i);   // 开面板前没补发完的点按作废：不然关了面板会冒出来，开地图 / 菜单
         std::memset(&g, 0, sizeof(g));
         return;
     }
-    if (g_passAll.load()) return;   // 菜单开着：全部交给游戏
+    if (g_passAll.load()) { ResetChord(i); return; }   // 菜单开着：全部交给游戏
     if (g_capture.load()) {
+        ResetChord(i);
         // 黑龙停止更新（任务结束、过场、单人暂停）：不拦，否则结算画面按不了确定
         if (!BeatFresh()) return;
         g_muted = true;
@@ -106,9 +161,12 @@ void Filter(XINPUT_STATE* s)
         return;
     }
     if (g_muted.load()) {
+        ResetChord(i);
         if (Mask(g) == 0) { g_muted = false; return; }
         KeepRightStick(g, 0);
+        return;
     }
+    HoldChordKeys(i, g);
 }
 
 template <int K> DWORD WINAPI HkGetState(DWORD i, XINPUT_STATE* s)
@@ -116,7 +174,7 @@ template <int K> DWORD WINAPI HkGetState(DWORD i, XINPUT_STATE* s)
     const DWORD r = g_orig[K] ? g_orig[K](i, s) : ERROR_DEVICE_NOT_CONNECTED;
     if (r == ERROR_SUCCESS && s) {
         Record(i, *s);
-        Filter(s);
+        Filter(i, s);
     }
     return r;
 }
@@ -195,5 +253,7 @@ void SetPanelCombo(unsigned combo) { g_panelCombo = combo; }
 bool TakePanel() { return g_panelHit.exchange(false); }
 
 void* ChainFor(void* api) { return hook::ChainHookFor(api); }
+
+void TestFilter(unsigned long i, void* s) { Filter(i, static_cast<XINPUT_STATE*>(s)); }
 
 } // namespace pad

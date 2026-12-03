@@ -43,5 +43,6 @@ void SetPanelCombo(unsigned combo);
 bool TakePanel();
 
 void* ChainFor(void* api);      // 给 InputHookFor 用
+void TestFilter(unsigned long pad, void* xinputState);   // 测试用：把一份手柄状态过一遍过滤器
 
 } // namespace pad
