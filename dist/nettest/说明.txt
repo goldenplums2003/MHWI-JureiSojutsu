@@ -1,0 +1,8 @@
+联机测试 0.1.0
+==============
+
+两个人都装，进同一个集会，一起出个任务，玩 10 分钟以上。
+
+装法：把 nativePC 覆盖到游戏根目录（需要 Stracker's Loader，和咒灵操术一样）。
+日志：nativePC\plugins\JureiNetTest\JureiNetTest.log，两个人的都发给作者。
+测完删掉 nativePC\plugins\JureiNetTest.dll。

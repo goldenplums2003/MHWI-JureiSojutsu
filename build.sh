@@ -1,5 +1,5 @@
 #!/bin/sh
-# 用 w64devkit (MinGW-w64) 构建。  sh build.sh [dll|test|all]   默认 all
+# 用 w64devkit (MinGW-w64) 构建。  sh build.sh [dll|net|netlocal|test|all]   默认 all（net = 联机通道测试 JureiNetTest.dll）
 set -e
 export PATH="/d/w64devkit/bin:$PATH"
 cd "$(dirname "$0")"
@@ -33,6 +33,8 @@ if [ "$WHAT" = "test" ] || [ "$WHAT" = "all" ]; then
     ./out/reader_test.exe
     g++ $COMMON -o out/pad_test.exe tests/pad_test.cpp src/pad.cpp src/hook.cpp src/log.cpp
     ./out/pad_test.exe
+    g++ $COMMON -o out/netcore_test.exe tests/netcore_test.cpp nettest/netcore.cpp
+    ./out/netcore_test.exe
 fi
 
 if [ "$WHAT" = "dll" ] || [ "$WHAT" = "all" ]; then
@@ -43,4 +45,22 @@ if [ "$WHAT" = "dll" ] || [ "$WHAT" = "all" ]; then
         src/panel.cpp src/overlay.cpp src/hook.cpp src/log.cpp $IMGUI_OBJS \
         -ld3d11 -ld3dcompiler -ldxgi -ldwmapi -limm32 -lgdi32 -lole32 -luuid -ldxguid
     ls -l out/JureiSojutsu.dll
+fi
+
+if [ "$WHAT" = "net" ] || [ "$WHAT" = "all" ]; then
+    echo "==> JureiNetTest.dll"
+    g++ -shared $COMMON -s -o out/JureiNetTest.dll nettest/main.cpp nettest/netcore.cpp
+    ls -l out/JureiNetTest.dll
+fi
+
+# 联机测试的本机联调：两个进程各带一份假 steam_api64.dll，用本机 UDP 互发 20 秒，看两边日志
+if [ "$WHAT" = "netlocal" ]; then
+    g++ -shared -O2 -std=c++17 -static -Wall -o out/fake_steam_api64.dll tests/fake_steam.cpp -lws2_32
+    g++ -O2 -std=c++17 -static -municode -Wall -o out/nettest_host.exe tests/nettest_host.cpp
+    for d in nt_a nt_b; do rm -rf out/$d; mkdir -p out/$d; cp out/fake_steam_api64.dll out/$d/steam_api64.dll; cp out/JureiNetTest.dll out/$d/; done
+    W=$(cygpath -w "$PWD/out")
+    FAKE_ID=0x0110000100000001 FAKE_PEER_ID=0x0110000100000002 FAKE_PORT=47001 FAKE_PEER_PORT=47002 ./out/nettest_host.exe "$W\nt_a" 20 &
+    FAKE_ID=0x0110000100000002 FAKE_PEER_ID=0x0110000100000001 FAKE_PORT=47002 FAKE_PEER_PORT=47001 ./out/nettest_host.exe "$W\nt_b" 20
+    wait
+    for d in nt_a nt_b; do echo "== $d"; cat out/$d/JureiNetTest/JureiNetTest.log; done
 fi
