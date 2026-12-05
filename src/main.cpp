@@ -103,12 +103,15 @@ void ApplyHp(const Config& cfg, const std::vector<mons::Mon>& list)
         if (!hp || !Writable(hp + 0x60, 8)) continue;
         const float max = Rd<float>(hp + 0x60), cur = Rd<float>(hp + 0x64);
         if (max <= 0) continue;
+        if (keep.count(x.m)) continue;   // 同一只怪只改一次
         auto it = g_hp.find(x.m);
         HpState s = it != g_hp.end() ? it->second : HpState{max, 100.0f};
         const float want = x.type == kFatalis ? cfg.fatalisHp
                          : (x.type == kRajang || x.type == kFuriousRajang) ? cfg.rajangHp : 100.0f;
         // 最大血量被别处改了（换了一只怪、别的模组）：以现在的为准，重新算
         if (it != g_hp.end() && std::fabs(max - s.base * s.applied / 100.0f) > 1.0f) s = HpState{max, 100.0f};
+        // 原本的血量不像真的（读错了、被别处改坏了）：不动
+        if (s.base < 100.0f || s.base > 1.0e6f) { keep[x.m] = s; continue; }
         if (std::fabs(want - s.applied) >= 0.5f && cur > 0) {
             const float newMax = s.base * want / 100.0f;
             Wr<float>(hp + 0x60, newMax);
@@ -265,6 +268,32 @@ double QpcMs(long long ticks)
     return ticks * 1000.0 / freq;
 }
 
+// 隐藏猎人：操控中把自己的猎人缩到看不见（缩放 +0x180，武器跟着缩），停止操控或关掉开关时还原。
+// 每帧在主线程写，换了场景（自己的猎人对象变了）就不再碰旧的
+std::uintptr_t g_hidSelf = 0;
+float g_hidScale[3] = {1, 1, 1};
+void UpdateHunterHide()
+{
+    const std::uintptr_t self = Self();
+    const bool want = self && control::Monster() && Cfg()->hideHunter && Readable(self + kScale, 12);
+    if (g_hidSelf && (g_hidSelf != self || !want)) {
+        if (g_hidSelf == self && Readable(self + kScale, 12))
+            for (int i = 0; i < 3; ++i) Wr<float>(self + kScale + i * 4, g_hidScale[i]);
+        g_hidSelf = 0;
+        Log("隐藏猎人：已恢复");
+    }
+    if (!want) return;
+    if (!g_hidSelf) {
+        for (int i = 0; i < 3; ++i) {
+            const float v = Rd<float>(self + kScale + i * 4);
+            g_hidScale[i] = (v > 0.05f && v < 20.0f) ? v : 1.0f;   // 上次没还原（插件被卸载等）时按 1 算
+        }
+        g_hidSelf = self;
+        Log("隐藏猎人：已隐藏");
+    }
+    for (int i = 0; i < 3; ++i) Wr<float>(self + kScale + i * 4, 0.001f);
+}
+
 void MainUpdate(double& findMs)
 {
     ++g_frame;
@@ -295,6 +324,7 @@ void MainUpdate(double& findMs)
         UpdateCulling(control::Live(), list);
     }
     control::MainTick();
+    UpdateHunterHide();
 
     // 菜单：开着时手柄全部交给游戏、操控暂停。关掉后要持续 0.25 秒没界面才恢复（翻菜单页时会短暂清零）
     const bool menuNow = MenuOpen(Self());
@@ -401,8 +431,12 @@ thread_local float t_listener[9];
 std::atomic<int> g_listenerLogs{0};
 std::atomic<bool> g_listenerSwapped{false};
 
+std::atomic<unsigned> g_listenerSeen{0};
 void OnListener(hook::Ctx* c)
 {
+    // 诊断：游戏用了几个听者（插件每个都挪），每个编号第一次出现时记一条
+    const unsigned bit = 1u << (static_cast<unsigned>(c->rdx) & 31);
+    if (!(g_listenerSeen.fetch_or(bit) & bit)) Log("声音：听者 #%u 开始使用", static_cast<unsigned>(c->rdx));
     // 没在操控、开头两条也记过了：不读
     if (!control::Live() && g_listenerLogs.load() >= 2) { g_listenerSwapped = false; return; }
     const std::uintptr_t src = c->rcx;
@@ -429,6 +463,73 @@ void OnListener(hook::Ctx* c)
     std::memcpy(t_listener, v, sizeof(v));
     c->rcx = reinterpret_cast<std::uint64_t>(t_listener);
     if (!g_listenerSwapped.exchange(true)) Log("声音：听者位置已改为黑龙头部附近（第 %d 组）", pos);
+}
+
+// 声音：猎人站在看台上时，场下金狮子的声音没了（猎人下到场里就有）。游戏按猎人所在的区域给别处的发声体
+// 设阻挡 / 遮蔽，操控时耳朵已经在黑龙头上，这层就不对了：操控期间全部清零。黑龙自己不受影响是它的声音不走这层
+std::atomic<int> g_occLogs{0};
+void OnObstruction(hook::Ctx* c)
+{
+    if (!control::Live()) return;
+    // stub 把 xmm0-5 存在 Ctx 下面 16 字节对齐处，恢复时从这里读回：改这里就是改参数
+    float* x = reinterpret_cast<float*>((reinterpret_cast<std::uintptr_t>(c) - 0x60) & ~std::uintptr_t(0xF));
+    float& obstruction = x[8];   // xmm2
+    float& occlusion = x[12];    // xmm3
+    if (obstruction == 0 && occlusion == 0) return;
+    if (g_occLogs.load() < 12) {
+        ++g_occLogs;
+        Log("声音：对象 %llu 的阻挡 %.2f、遮蔽 %.2f 已清零", static_cast<unsigned long long>(c->rcx), obstruction, occlusion);
+    }
+    obstruction = 0;
+    occlusion = 0;
+}
+
+// 锁血：游戏不让怪物被别的怪物打死（地盘争夺），伤害结算里「这一下会打死」时把血钳到 1。
+// 操控中这一下要打死的是别的大型怪物（不是被操控的黑龙）就跳过这串判断，按算出来的血量（< 1 → 0）设血。
+// 只在本帧确实有伤害、扣完不到 1 血时才跳，别的情况照游戏原样
+std::atomic<int> g_floorLogs{0};
+bool OnHpFloor(hook::Ctx* c)
+{
+    if (!control::Live()) return false;
+    const std::uintptr_t comp = c->rsi;
+    const std::uintptr_t m = P(comp + kDmgMonster);
+    if (!m || m == control::Monster()) return false;
+    const std::uintptr_t hp = P(comp + kDmgHealth);
+    if (!hp || hp != P(m + kHealth)) return false;
+    const float dmg = Rd<float>(comp + kDmgThisFrame);
+    const float cur = Rd<float>(hp + 0x64);
+    if (!(dmg > 0) || !(cur - dmg < 1.0f)) return false;
+    if (g_floorLogs.load() < 8) {
+        ++g_floorLogs;
+        Log("伤害：%s 受到 %.0f 点伤害（剩 %.0f），不再锁 1 血", mons::Name(Rd<std::uint32_t>(m + kMonType)), dmg, cur);
+    }
+    return true;
+}
+
+// 劫火伤害：被操控的黑龙在转阶段（动作 157~179）或 P3 劫火（180~197）里时，别的怪物这一帧受到的伤害按设置打折。
+// 伤害结算里只剩各部位的合计，分不出是哪一下打的，所以按黑龙当时的动作算
+std::atomic<int> g_novaLogs{0};
+void OnDamageApply(hook::Ctx* c)
+{
+    const std::uintptr_t fat = control::Monster();
+    if (!fat) return;
+    const std::uintptr_t comp = c->rsi;
+    const std::uintptr_t m = P(comp + kDmgMonster);
+    if (!m || m == fat) return;
+    const int act = Rd<int>(fat + kActCur + 4);
+    const auto cfg = Cfg();
+    float pct;
+    if (act >= 157 && act <= 179) pct = cfg->shiftNovaDamage;
+    else if (act >= 180 && act <= 197) pct = cfg->novaDamage;
+    else return;
+    const float dmg = Rd<float>(comp + kDmgThisFrame);
+    if (!(dmg > 0) || pct == 100.0f) return;
+    Wr<float>(comp + kDmgThisFrame, dmg * pct / 100.0f);
+    if (g_novaLogs.load() < 12) {
+        ++g_novaLogs;
+        Log("劫火伤害：%s 受到 %.0f 点伤害（动作 %d），按 %.0f%% 改为 %.0f", mons::Name(Rd<std::uint32_t>(m + kMonType)), dmg, act,
+            pct, dmg * pct / 100.0f);
+    }
 }
 
 // 小地图以黑龙为中心：雷达每次都现读主玩家的 mWorldPos（+0x240），没有单独存中心。
@@ -708,6 +809,10 @@ DWORD WINAPI Worker(LPVOID)
         HookEntry(kSetListenerPosition, OnListener, "SetListenerPosition");
     else
         Log("SetListenerPosition：字节不匹配，未挂钩");
+    if (BytesAre(kSetObstruction, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x40}))
+        HookEntry(kSetObstruction, OnObstruction, "声音遮挡");
+    else
+        Log("声音遮挡：字节不匹配，未挂钩");
     static const std::uint8_t camDisp[] = {0xF3, 0x0F, 0x10, 0x96, 0x14, 0x03, 0x00, 0x00};
     if (BytesAre(kCamFollowDone, {0xF3, 0x0F, 0x10, 0x96, 0x14, 0x03, 0x00, 0x00})) {
         const bool c = hook::InstallCtxHook(kCamFollowDone, 8, OnCamFollow, camDisp, 8);
@@ -722,6 +827,20 @@ DWORD WINAPI Worker(LPVOID)
         HookSkip(kPlayerHit, OnPlayerHit, "猎人受击");
     else
         Log("猎人受击：字节不匹配，未挂钩（无敌不可用）");
+    // mov rcx,[rsi+8]; test byte [rcx+0x1DB64],0x30，后面紧跟 jne（钳 1 血）
+    static const std::uint8_t floorDisp[] = {0x48, 0x8B, 0x4E, 0x08, 0xF6, 0x81, 0x64, 0xDB, 0x01, 0x00, 0x30};
+    if (BytesAre(kHpFloorCheck, {0x48, 0x8B, 0x4E, 0x08, 0xF6, 0x81, 0x64, 0xDB, 0x01, 0x00, 0x30, 0x0F, 0x85}) &&
+        BytesAre(kHpFloorDone, {0x8B, 0x96, 0x00, 0x44, 0x00, 0x00}))
+        Log("锁血：%s", hook::InstallBranchHook(kHpFloorCheck, sizeof(floorDisp), OnHpFloor, floorDisp, sizeof(floorDisp),
+                                                 kHpFloorDone) ? "挂钩成功" : "挂钩失败");
+    else
+        Log("锁血：字节不匹配，未挂钩");
+    // 劫火伤害：本帧伤害从血里减掉之前按设置打折
+    static const std::uint8_t dmgDisp[] = {0x8B, 0x96, 0x00, 0x44, 0x00, 0x00, 0x4C, 0x8D, 0x85, 0x00, 0x01, 0x00, 0x00};
+    if (BytesAre(kDmgApply, {0x8B, 0x96, 0x00, 0x44, 0x00, 0x00, 0x4C, 0x8D, 0x85, 0x00, 0x01, 0x00, 0x00, 0xF3, 0x0F, 0x5C, 0xB6, 0xF4, 0x41}))
+        Log("劫火伤害：%s", hook::InstallCtxHook(kDmgApply, sizeof(dmgDisp), OnDamageApply, dmgDisp, sizeof(dmgDisp)) ? "挂钩成功" : "挂钩失败");
+    else
+        Log("劫火伤害：字节不匹配，未挂钩");
     Chat(ok ? std::string("咒灵操术 ") + kVersion + " 已加载" : "咒灵操术：安装失败，详见 JureiSojutsu.log");
 
     {

@@ -718,6 +718,7 @@ void PageSettings(Model& m)
 
     Section("猎人");
     if (ToggleRow("##inv", "操控时无敌", &c.invincible)) m.reqSave = true;
+    if (ToggleRow("##hide", "操控时隐藏", &c.hideHunter)) m.reqSave = true;
 
     Section("显示");
     if (ToggleRow("##hp", "黑龙血条", &c.hpBar)) m.reqSave = true;
@@ -751,6 +752,10 @@ void PageSettings(Model& m)
     Section("血量");
     if (SliderRow("##fhp", "黑龙", &c.fatalisHp, 10, 500, false, "%.0f%%")) m.reqSave = true;
     if (SliderRow("##rhp", "金狮子", &c.rajangHp, 10, 500, false, "%.0f%%")) m.reqSave = true;
+
+    Section("劫火伤害");
+    if (SliderRow("##snv", "转阶段", &c.shiftNovaDamage, 0, 200, false, "%.0f%%")) m.reqSave = true;
+    if (SliderRow("##nv", "P3", &c.novaDamage, 0, 200, false, "%.0f%%")) m.reqSave = true;
 
     Section("快捷键");
     ChipHeader("手柄", "键盘");

@@ -247,6 +247,46 @@ bool InstallEntryHook(std::uintptr_t site, std::size_t len, SkipHandler h,
     return stub && PatchJump(site, len, stub);
 }
 
+bool InstallBranchHook(std::uintptr_t site, std::size_t len, SkipHandler h,
+                       const std::uint8_t* displaced, std::size_t dlen, std::uintptr_t alt)
+{
+    Emitter restore(128);
+    for (std::uint8_t n = 0; n < 6; ++n)
+        restore.b({0x66, 0x0F, 0x6F, std::uint8_t(0x44 | (n << 3)), 0x24, std::uint8_t(n * 16)});
+    restore.b({0x48, 0x89, 0xEC});
+    for (int r = 7; r >= 0; --r) restore.b({0x41, std::uint8_t(0x58 + r)});
+    restore.b({0x5F, 0x5E, 0x5D, 0x5B, 0x5A, 0x59, 0x58});
+    restore.b({0x9D});
+
+    Emitter go(96);                                                  // 照常执行：原指令 + 跳回
+    go.raw(restore.bytes().data(), restore.size());
+    go.raw(displaced, dlen);
+    go.jmpAbs(site + len);
+
+    Emitter e(320);
+    e.b({0x9C});
+    e.b({0x50, 0x51, 0x52, 0x53, 0x55, 0x56, 0x57});
+    for (std::uint8_t r = 0; r < 8; ++r) e.b({0x41, std::uint8_t(0x50 + r)});
+    e.b({0x48, 0x89, 0xE5});
+    e.b({0x48, 0x83, 0xEC, 0x60});
+    e.b({0x48, 0x83, 0xE4, 0xF0});
+    for (std::uint8_t n = 0; n < 6; ++n)
+        e.b({0x66, 0x0F, 0x7F, std::uint8_t(0x44 | (n << 3)), 0x24, std::uint8_t(n * 16)});
+    e.b({0x48, 0x83, 0xEC, 0x20});
+    e.b({0x48, 0x89, 0xE9});
+    e.b({0x48, 0xB8}).u64(reinterpret_cast<std::uint64_t>(h));
+    e.b({0xFF, 0xD0});
+    e.b({0x48, 0x83, 0xC4, 0x20});
+    e.b({0x84, 0xC0});                                               // test al, al
+    e.b({0x0F, 0x85}).u32((std::uint32_t)go.size());                 // jnz 跳过 go 段 → 改道
+    e.raw(go.bytes().data(), go.size());
+    e.raw(restore.bytes().data(), restore.size());
+    e.jmpAbs(alt);
+
+    const std::uintptr_t stub = Commit(e);
+    return stub && PatchJump(site, len, stub);
+}
+
 bool InstallCallGate(std::uintptr_t site, volatile std::int32_t* flag,
                      std::int32_t skipWhen, std::int32_t setOnSkip)
 {

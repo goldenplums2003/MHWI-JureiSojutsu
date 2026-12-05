@@ -35,6 +35,7 @@ constexpr std::uintptr_t kPlayerHit = EXE + 0x1F51800;
 // ---- 声音：Wwise 静态链接在 exe 里，按名字导出 ----
 constexpr std::uintptr_t kSetListenerPosition = EXE + 0x28BCB40;   // AK::SoundEngine::SetListenerPosition(const AkTransform&, u32)
 constexpr std::uintptr_t kSetListenerScaling = EXE + 0x28BCC70;    // AK::SoundEngine::SetListenerScalingFactor(u32 听者, float)，游戏自己从不调
+constexpr std::uintptr_t kSetObstruction = EXE + 0x28BD230;      // AK::SoundEngine::SetObjectObstructionAndOcclusion(对象, 听者, 阻挡, 遮蔽)
 constexpr std::uintptr_t kPlayerCamera = 0x7690;          // [玩家+0x7690] = uMhCamera
 
 // ---- 怪物列表：[pMonsterArray]+0x38 → 128 个组件指针，组件 +0x138 → 怪物 ----
@@ -45,6 +46,7 @@ constexpr std::uint32_t kFatalis = 101;
 // ---- 实体 ----
 constexpr std::uintptr_t kPos = 0x160;                    // float x, y, z
 constexpr std::uintptr_t kRot = 0x170;                    // 四元数 x, y, z, w
+constexpr std::uintptr_t kScale = 0x180;                  // float x, y, z（猎人 1；怪物是体型倍率）
 constexpr std::uintptr_t kCollisionPos = 0xA50;
 constexpr std::uintptr_t kActionCtrl = 0x61C8;            // 动作控制器；+0x78 动作集 1 的表 {Action**, count}
 constexpr std::uintptr_t kActCur = 0x6274;                // 动作控制器（+0x61C8）的 CurrentAction {set, id}
@@ -60,12 +62,42 @@ constexpr std::uint32_t kRajang = 91, kFuriousRajang = 92;
 
 // ---- 怪物 AI 的当前目标（AI 数据 = [怪物+0x12278]，虚表 0x142F892C0，+0x138 = 怪物自己）----
 // +0xAC0 是弱引用节点 {目标, 链表前, 链表后}，只能用游戏的赋值函数改（kRefAssign）。
-// 游戏锁定怪物为目标时（0x141BAAD00）：赋值目标，再把 +0xA3C 设为 0x14
+// +0xA38 是 AI 当前模式，+0xA3C 是请求切换到的模式，+0xA40 是上一个模式。实测金狮子：
+//   7 / 8 找目标、闲逛（请求 6），0xA 战斗（请求 9），0xD 发怒后战斗（请求 0xC），0xF 进怒，0x10 硬直，
+//   0x14 和别的怪物打架（请求 0x14，金狮子对黑龙没有这套，进去马上掉回 8 去闲逛），
+//   0x17 仇恨表空着时的模式（AI 脚本第 0x1D 段；战斗模式每帧查仇恨表，空了就请求 0x17）。
+// 战斗模式下目标是黑龙，它就照打猎人那一套打黑龙
 constexpr std::uintptr_t kVtEmAi = EXE + 0x2F892C0;
 constexpr std::uintptr_t kAiOwner = 0x138;
 constexpr std::uintptr_t kAiTarget = 0xAC0;
-constexpr std::uintptr_t kAiTargetKind = 0xA3C;
-constexpr std::int32_t kTargetKindMonster = 0x14;
+constexpr std::uintptr_t kAiMode = 0xA38;
+constexpr std::uintptr_t kAiModeReq = 0xA3C;
+constexpr std::int32_t kModeReqCombat = 9;     // 游戏给猎人加仇恨后也写这个（0x141BB3AF0）
+constexpr std::int32_t kModeReqCombatRage = 0xC;
+constexpr std::int32_t kModeNoHate = 0x17;
+constexpr std::uintptr_t kEmFlags = 0x1EA80;   // 怪物身上，bit0 = 发怒（游戏选战斗模式时据此请求 0xC 还是 9）
+
+// ---- 仇恨表（内嵌在怪物 +0x12298）----
+// +0x10 起 8 格，每格 0x58：+0x8 在用、+0xC 仇恨值、+0x10 已发现（仇恨到过阈值）、+0x41 禁用。阈值在表 +0x2D0（500）。
+// 战斗模式靠 0x1416816F0 判断有没有「在用 + 已发现 + 没禁用 + 仇恨 > 0」的一格，没有就退出战斗。
+// 猎人站在看台上、从没碰过金狮子时这一格就是空的，金狮子一进战斗马上退到 0x17
+constexpr std::uintptr_t kHate = 0x12298;
+constexpr std::uintptr_t kHateSlot0 = 0x10, kHateStride = 0x58;
+constexpr std::uintptr_t kHateUsed = 0x8, kHateValue = 0xC, kHateAware = 0x10, kHateOff = 0x41;
+constexpr std::uintptr_t kHateThreshold = 0x2D0;
+constexpr int kHateSlots = 8;
+constexpr float kHateMax = 1000.0f;                          // 加仇恨函数里的上限（0x142F127C4）
+constexpr std::uintptr_t kHateAdd = EXE + 0x1680E40;        // void(表, 格, float 增量)，上限 1000
+constexpr std::uintptr_t kHateMarkAware = EXE + 0x1681E50;  // void(表, 格)：仇恨到阈值就标成已发现
+
+// ---- 怪物每帧结算伤害（0x1402C8800，rsi = 伤害组件：+0x8 怪物，+0x10 血量，+0x41F4 本帧伤害）----
+// 当前血 − 本帧伤害 < 1 时先过一串「这下不许死」的条件，命中任何一条就把结果钳到 1（怪物之间互相打不死就在这里）。
+// kHpFloorCheck 是这串条件的入口，kHpFloorDone 是条件之后（按算出来的血量设血）
+constexpr std::uintptr_t kHpFloorCheck = EXE + 0x2C98BF;    // mov rcx,[rsi+8]; test byte [rcx+0x1DB64],0x30
+constexpr std::uintptr_t kHpFloorDone = EXE + 0x2C9A1B;     // mov edx,[rsi+0x4400]
+// 本帧伤害（各部位累加完）从当前血里减掉之前：mov edx,[rsi+0x4400]; lea r8,[rbp+0x100]，下一条 subss xmm6,[rsi+0x41F4]
+constexpr std::uintptr_t kDmgApply = EXE + 0x2C985D;
+constexpr std::uintptr_t kDmgMonster = 0x8, kDmgHealth = 0x10, kDmgThisFrame = 0x41F4;
 constexpr std::uintptr_t kRefAssign = EXE + 0x2229160;     // void(管理器, 新对象, 弱引用节点*)
 constexpr std::uintptr_t kRefManager = EXE + 0x51C3BE8;
 

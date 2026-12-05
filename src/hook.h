@@ -72,6 +72,11 @@ using SkipHandler = bool (*)(Ctx*);
 bool InstallEntryHook(std::uintptr_t site, std::size_t len, SkipHandler h,
                       const std::uint8_t* displaced, std::size_t dlen);
 
+// 改道钩子：handler 返回 true = 恢复现场后跳到 alt（被覆盖的原指令不执行）；返回 false = 照常执行再跳回 site+len。
+// 用来跳过游戏里的一段判断
+bool InstallBranchHook(std::uintptr_t site, std::size_t len, SkipHandler h,
+                       const std::uint8_t* displaced, std::size_t dlen, std::uintptr_t alt);
+
 // 函数开头的挂钩：读 site 处的前几条指令，凑够 >= need 字节的整条指令，返回长度；
 // displaced 里放「搬走后照样能跑」的版本。认不出的指令、带 RIP 相对寻址的、跳转/返回都不搬，返回 0。
 // 开头已经是一条 jmp rel32（别的模组先挂了）：搬成绝对跳转，接着走它的钩子。

@@ -93,6 +93,40 @@ int main()
         CHECK(call() == 2470, "两层 detour 串起来（%d）", call());
     }
 
+    // InstallBranchHook：照游戏伤害结算里「钳 1 血」那串判断摆一段，handler 返回 true 时跳过判断
+    //   push rsi ; mov rsi,rcx ; mov eax,1
+    //   site: mov rcx,[rsi+8] ; test byte [rcx+0x10],0x30 ; jne clamp ; mov eax,2 ; jmp done
+    //   clamp: mov eax,3
+    //   done:  pop rsi ; ret
+    {
+        std::uint8_t* g = fn + 0x400;
+        const std::uint8_t body[] = {0x56, 0x48, 0x8B, 0xF1, 0xB8, 0x01, 0x00, 0x00, 0x00,
+                                     0x48, 0x8B, 0x4E, 0x08, 0xF6, 0x41, 0x10, 0x30, 0x75, 0x07,
+                                     0xB8, 0x02, 0x00, 0x00, 0x00, 0xEB, 0x05,
+                                     0xB8, 0x03, 0x00, 0x00, 0x00,
+                                     0x5E, 0xC3};
+        std::memcpy(g, body, sizeof(body));
+        static const std::uint8_t disp2[] = {0x48, 0x8B, 0x4E, 0x08, 0xF6, 0x41, 0x10, 0x30};
+        static std::uint64_t seenRsi = 0;
+        static bool branch = false;
+        hook::SkipHandler h = [](hook::Ctx* c) { seenRsi = c->rsi; return branch; };
+        CHECK(hook::InstallBranchHook(lo + 0x409, sizeof(disp2), h, disp2, sizeof(disp2), lo + 0x41F), "装改道钩子");
+        std::uint8_t q[0x20] = {};
+        struct { std::uint64_t pad; std::uint8_t* q; } s{0, q};
+        using B = int (*)(void*);
+        B call = reinterpret_cast<B>(g);
+        q[0x10] = 0x10;
+        CHECK(call(&s) == 3 && seenRsi == reinterpret_cast<std::uint64_t>(&s), "不改道：判断照常命中（返回 3），rsi 拿得到");
+        q[0x10] = 0;
+        CHECK(call(&s) == 2, "不改道：判断照常不命中（返回 2）");
+        branch = true;
+        q[0x10] = 0x10;
+        CHECK(call(&s) == 1, "改道：跳过判断，寄存器原样（返回 1）");
+        for (int i = 0; i < 100000; ++i) { branch = (i & 1); call(&s); }
+        branch = false;
+        CHECK(call(&s) == 3, "交替十万次后照常");
+    }
+
     // FindBits：按位特征码
     {
         const std::uint8_t buf[] = {0x90, 0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x90, 0x4C, 0x89, 0x74, 0x24, 0x08, 0x56};

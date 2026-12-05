@@ -254,6 +254,50 @@ bool NearestTarget(std::uintptr_t m, float out[3])
     return found;
 }
 
+// 仇恨：战斗模式每帧查仇恨表，没有一格「已发现且仇恨 > 0」就退出战斗（0x17）。猎人在场里时游戏自己
+// 一直给猎人那格加仇恨；站在看台上没人加，每秒掉约 100，掉到 0 已发现标记清掉，再被补上时就算重新发现、
+// 吼一嗓子。所以一直顶着：挑一格在用的（优先已发现、仇恨最高的那格），低于阈值 + 300 就补满并保持已发现。
+// 战斗的目标照样由 KeepAggro 改成黑龙
+std::atomic<int> g_hateLogs{0};
+void KeepHate(std::uintptr_t other)
+{
+    static const bool codeOk = CodeIs(kHateAdd, {0x80, 0xB9, 0x90, 0x03, 0x00, 0x00, 0x00}) &&
+                               CodeIs(kHateMarkAware, {0x48, 0x63, 0xC2, 0x48, 0x6B, 0xD0, 0x58});
+    if (!codeOk) {
+        if (g_hateLogs.exchange(1000) < 1000) Log("仇恨：仇恨表函数字节不匹配，未补仇恨");
+        return;
+    }
+    const std::uintptr_t t = other + kHate;
+    std::uint8_t tb[kHateThreshold + 4];   // 每帧调：整张表一次读进来，不逐个字段查内存
+    if (!Readable(t, sizeof(tb))) return;
+    std::memcpy(tb, reinterpret_cast<const void*>(t), sizeof(tb));
+    auto f32 = [&](std::size_t o) { float v; std::memcpy(&v, tb + o, 4); return v; };
+    int slot = -1;
+    bool slotAware = false;
+    float slotHate = 0;
+    for (int i = 0; i < kHateSlots; ++i) {
+        const std::size_t e = kHateSlot0 + i * kHateStride;
+        if (!tb[e + kHateUsed] || tb[e + kHateOff]) continue;
+        const bool aware = tb[e + kHateAware] != 0;
+        const float h = f32(e + kHateValue);
+        if (slot < 0 || (aware && !slotAware) || (aware == slotAware && h > slotHate)) {
+            slot = i;
+            slotAware = aware;
+            slotHate = h;
+        }
+    }
+    if (slot < 0) return;
+    const float threshold = std::fmax(f32(kHateThreshold), 1.0f);
+    if (slotAware && slotHate >= threshold + 300.0f) return;
+    reinterpret_cast<void (*)(std::uintptr_t, int, float)>(kHateAdd)(t, slot, kHateMax - slotHate);
+    reinterpret_cast<void (*)(std::uintptr_t, int)>(kHateMarkAware)(t, slot);
+    if (!slotAware && g_hateLogs.load() < 6) {
+        ++g_hateLogs;
+        Log("仇恨：%s 的仇恨表没有已发现的目标，第 %d 格补到 %.0f", mons::Name(Rd<std::uint32_t>(other + kMonType)), slot,
+            Rd<float>(t + kHateSlot0 + slot * kHateStride + kHateValue));
+    }
+}
+
 // 仇恨：别的大型怪物的 AI 目标不是被操控的怪时，照游戏自己锁定怪物目标的做法改过来（弱引用赋值 + 目标类型）。
 // 在那只怪的 AI 更新开头调（AI 线程），不打断它正在做的动作，下一次出招就冲着黑龙来
 std::atomic<int> g_aggroLogs{0};
@@ -263,6 +307,14 @@ void KeepAggro(std::uintptr_t other, std::uintptr_t mon)
     if (!mons::Health(other, cur, max) || cur <= 0 || !mons::Health(mon, cur, max) || cur <= 0) return;
     const std::uintptr_t ai = P(other + kAiData);
     if (!ai || !Readable(ai + kAiTarget, 8) || P(ai) != kVtEmAi || P(ai + kAiOwner) != other) return;
+    KeepHate(other);
+    // 在找目标、闲逛（模式 5–8）或没仇恨模式（0x17），又没有别的请求：照游戏的写法拉进战斗模式
+    //（发怒中请求 0xC，否则 9）。别的模式（硬直、进怒……）交给游戏
+    const std::int32_t mode = Rd<std::int32_t>(ai + kAiMode), req = Rd<std::int32_t>(ai + kAiModeReq);
+    const bool idle = mode >= 5 && mode <= 8 && (req == 5 || req == 6);
+    const bool noHate = mode == kModeNoHate && req == kModeNoHate;
+    if (idle || noHate)
+        Wr<std::int32_t>(ai + kAiModeReq, (Rd<std::uint32_t>(other + kEmFlags) & 1) ? kModeReqCombatRage : kModeReqCombat);
     const std::uintptr_t was = P(ai + kAiTarget);
     if (was == mon) return;
     static const bool codeOk = CodeIs(kRefAssign, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57});
@@ -272,12 +324,11 @@ void KeepAggro(std::uintptr_t other, std::uintptr_t mon)
     }
     using RefAssignFn = void (*)(std::uintptr_t, std::uintptr_t, std::uintptr_t);
     reinterpret_cast<RefAssignFn>(kRefAssign)(kRefManager, mon, ai + kAiTarget);
-    Wr<std::int32_t>(ai + kAiTargetKind, kTargetKindMonster);
     if (g_aggroLogs.load() < 20) {
         ++g_aggroLogs;
         const std::uintptr_t self = Self();
-        Log("仇恨：怪物 %p（%u）的目标由 %s 改为被操控的怪物", (void*)other, Rd<std::uint32_t>(other + kMonType),
-            !was ? "无" : was == self ? "自己的猎人" : P(was) == kVtPlayer ? "其他猎人" : "其他对象");
+        Log("仇恨：怪物 %p（%u）的目标由 %s 改为被操控的怪物（模式 0x%X）", (void*)other, Rd<std::uint32_t>(other + kMonType),
+            !was ? "无" : was == self ? "自己的猎人" : P(was) == kVtPlayer ? "其他猎人" : "其他对象", mode);
     }
 }
 

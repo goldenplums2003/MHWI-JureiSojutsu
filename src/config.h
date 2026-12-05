@@ -57,6 +57,10 @@ struct Config {
     float rajangHp = 100;        // 金狮子、激昂金狮子
     bool radarFollow = true;     // 小地图以黑龙为中心
     bool invincible = true;      // 操控时猎人无敌（自己的猎人留在原地，别被黑龙或别人打死）
+    bool hideHunter = true;      // 操控时隐藏自己的猎人（缩到看不见）。猎人下到场里，声音和别的怪物的仇恨都照常
+    // 黑龙转阶段（动作 157~179）、P3 劫火（180~197）打其他怪物的伤害（百分比，100 = 不改）
+    float shiftNovaDamage = 50;
+    float novaDamage = 50;
     bool partyMessage = false;   // 开始操控时发一条全队消息
     std::string partyText;       // 消息内容
     bool aiFilter = true;        // 操控时 AI 照常运行，只放行下面这些动作（进怒、被动下压、转阶段、劫火、硬直），别的拦下

@@ -48,6 +48,9 @@ const char* const kDefault =
     "RajangHp = 100        ; 金狮子血量（原本的百分之几，100 = 不改）\r\n"
     "RadarFollow = 1       ; 小地图以黑龙为中心\r\n"
     "Invincible = 1        ; 操控时猎人无敌\r\n"
+    "HideHunter = 1        ; 操控时隐藏自己的猎人\r\n"
+    "ShiftNovaDamage = 50  ; 转阶段劫火对其他怪物的伤害（百分比，100 = 不改）\r\n"
+    "NovaDamage = 50       ; P3 劫火对其他怪物的伤害（百分比，100 = 不改）\r\n"
     "PartyMessage = 0      ; 开始操控时发全队消息\r\n"
     "PartyText = 黑龙由我操控 ; 消息内容（不能有分号）\r\n"
     "AiFilter = 1          ; 进怒、被动下压、硬直、转阶段和劫火交给游戏按原本的时机触发\r\n"
@@ -405,6 +408,9 @@ bool ParseConfig(const std::string& text, Config& c, std::string& err)
             else if (k == "FatalisHp") out.fatalisHp = std::fmin(1000.0f, std::fmax(10.0f, f));
             else if (k == "RajangHp") out.rajangHp = std::fmin(1000.0f, std::fmax(10.0f, f));
             else if (k == "Invincible") out.invincible = on;
+            else if (k == "HideHunter") out.hideHunter = on;
+            else if (k == "ShiftNovaDamage") out.shiftNovaDamage = std::fmin(200.0f, std::fmax(0.0f, f));
+            else if (k == "NovaDamage") out.novaDamage = std::fmin(200.0f, std::fmax(0.0f, f));
             else if (k == "PartyMessage") out.partyMessage = on;
             else if (k == "PartyText") out.partyText = v;
             else if (k == "AiFilter") out.aiFilter = on;
@@ -523,6 +529,9 @@ std::string ConfigText(const Config& c)
     kvLine("RajangHp", Num(c.rajangHp), "金狮子血量（原本的百分之几，100 = 不改）");
     kvLine("RadarFollow", c.radarFollow ? "1" : "0", "小地图以黑龙为中心");
     kvLine("Invincible", c.invincible ? "1" : "0", "操控时猎人无敌");
+    kvLine("HideHunter", c.hideHunter ? "1" : "0", "操控时隐藏自己的猎人");
+    kvLine("ShiftNovaDamage", Num(c.shiftNovaDamage), "转阶段劫火对其他怪物的伤害（百分比，100 = 不改）");
+    kvLine("NovaDamage", Num(c.novaDamage), "P3 劫火对其他怪物的伤害（百分比，100 = 不改）");
     kvLine("PartyMessage", c.partyMessage ? "1" : "0", "开始操控时发全队消息");
     kvLine("PartyText", c.partyText, "消息内容（不能有分号）");
     kvLine("AiFilter", c.aiFilter ? "1" : "0", "进怒、被动下压、硬直、转阶段和劫火交给游戏按原本的时机触发");

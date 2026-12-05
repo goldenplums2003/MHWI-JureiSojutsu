@@ -22,6 +22,10 @@ void Scan()
         const std::uintptr_t c = rd.P(arr + i * 8);
         const std::uintptr_t m = c ? rd.P(c + 0x138) : 0;
         if (!m) continue;
+        // 同一只怪在数组里占好几格（黑龙占 3 格）：只记一次
+        bool dup = false;
+        for (const Mon& x : out) dup = dup || x.m == m;
+        if (dup) continue;
         const std::uint32_t type = rd.Rd<std::uint32_t>(m + kMonType);
         if (type >= 128) continue;
         // 残留的旧数据：AI 数据要指回这只怪，血量结构要在
