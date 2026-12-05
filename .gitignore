@@ -1,3 +1,4 @@
 out/
 imgui.ini
 gamedata/
+__pycache__/

@@ -13,6 +13,11 @@ static int g_fail = 0;
 static std::uint64_t g_seenRcx = 0;
 static bool g_skip = false;
 
+static int (*g_origA)() = nullptr;
+static int (*g_origB)() = nullptr;
+static int DetourA() { return g_origA() + 1; }
+static int DetourB() { return g_origB() * 2; }
+
 static bool Handler(hook::Ctx* c)
 {
     g_seenRcx = c->rcx;
@@ -63,6 +68,42 @@ int main()
         std::vector<std::uint8_t> d;
         const std::size_t n = hook::CopyPrologue(lo + 0x200, 5, d);
         CHECK(n == s.want && d.size() == n, "%s 开头搬 %zu 字节（应为 %zu）", s.name, n, s.want);
+    }
+
+    // InstallDetour：开头带 RIP 相对 lea 的函数（游戏里自由任务计数那个就是这样）
+    //   xor eax,eax ; lea rcx,[rip+data] ; mov eax,[rcx] ; ret      data = 1234
+    {
+        std::uint8_t* g = fn + 0x300;
+        const std::uint8_t body[] = {0x33, 0xC0, 0x48, 0x8D, 0x0D, 0, 0, 0, 0, 0x8B, 0x01, 0xC3};
+        std::memcpy(g, body, sizeof(body));
+        const std::int32_t rel = (std::int32_t)((fn + 0x380) - (g + 9));
+        std::memcpy(g + 5, &rel, 4);
+        const std::int32_t data = 1234;
+        std::memcpy(fn + 0x380, &data, 4);
+        using G = int (*)();
+        G call = reinterpret_cast<G>(g);
+        CHECK(call() == 1234, "改道前原函数返回 1234");
+        CHECK(hook::InstallDetour(lo + 0x300, reinterpret_cast<const void*>(&DetourA),
+                                  reinterpret_cast<void**>(&g_origA)), "改道（开头带 RIP 相对寻址）");
+        CHECK(g[0] == 0xE9, "开头换成了 jmp");
+        CHECK(g_origA() == 1234, "原函数（搬走的开头 + 跳回）照常返回 %d", g_origA());
+        CHECK(call() == 1235, "调函数走 detour（%d）", call());
+        CHECK(hook::InstallDetour(lo + 0x300, reinterpret_cast<const void*>(&DetourB),
+                                  reinterpret_cast<void**>(&g_origB)), "同一处再改道一次（开头已是别人的 jmp）");
+        CHECK(call() == 2470, "两层 detour 串起来（%d）", call());
+    }
+
+    // FindBits：按位特征码
+    {
+        const std::uint8_t buf[] = {0x90, 0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x90, 0x4C, 0x89, 0x74, 0x24, 0x08, 0x56};
+        const auto u = reinterpret_cast<std::uintptr_t>(buf);
+        auto h = hook::FindBits(u, sizeof(buf), "01001... 10001001 01...100 ..100100 00001000 0101....");
+        CHECK(h.size() == 2 && h[0] == u + 1 && h[1] == u + 8, "按位特征码找到两处（%zu）", h.size());
+        h = hook::FindBits(u, sizeof(buf), "01001000 10001001 01011100 00100100 00001000 01010111");
+        CHECK(h.size() == 1 && h[0] == u + 1, "全确定的特征码找到一处");
+        h = hook::FindBits(u, sizeof(buf), "........ ........ 00001000 01010110");
+        CHECK(h.size() == 1 && h[0] == u + 10, "前面全是不管的位也能找（%zu）", h.size());
+        CHECK(hook::FindBits(u, sizeof(buf), "0100100").empty(), "不足 8 位的特征码不算");
     }
 
     std::printf("\n%s（%d 项失败）\n", g_fail ? "有失败" : "全部通过", g_fail);

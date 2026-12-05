@@ -1,5 +1,6 @@
 #!/bin/sh
-# 用 w64devkit (MinGW-w64) 构建。  sh build.sh [dll|net|netlocal|test|all]   默认 all（net = 联机通道测试 JureiNetTest.dll）
+# 用 w64devkit (MinGW-w64) 构建。  sh build.sh [dll|net|netlocal|quest|test|all]   默认 all
+#   net = 联机通道测试 JureiNetTest.dll；quest = 自制任务加载 QuestLoaderFix.dll
 set -e
 export PATH="/d/w64devkit/bin:$PATH"
 cd "$(dirname "$0")"
@@ -35,6 +36,14 @@ if [ "$WHAT" = "test" ] || [ "$WHAT" = "all" ]; then
     ./out/pad_test.exe
     g++ $COMMON -o out/netcore_test.exe tests/netcore_test.cpp nettest/netcore.cpp
     ./out/netcore_test.exe
+    g++ $COMMON -o out/questfix_test.exe tests/questfix_test.cpp questfix/locate.cpp src/hook.cpp
+    ./out/questfix_test.exe
+fi
+
+if [ "$WHAT" = "quest" ] || [ "$WHAT" = "all" ]; then
+    echo "==> QuestLoaderFix.dll"
+    g++ -shared $COMMON -s -o out/QuestLoaderFix.dll questfix/main.cpp questfix/locate.cpp src/hook.cpp
+    ls -l out/QuestLoaderFix.dll
 fi
 
 if [ "$WHAT" = "dll" ] || [ "$WHAT" = "all" ]; then

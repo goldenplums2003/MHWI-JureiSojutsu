@@ -79,6 +79,11 @@ std::size_t CopyPrologue(std::uintptr_t site, std::size_t need, std::vector<std:
 // 单条指令的长度（只认函数开头常见的那些；认不出返回 0，rip 相对寻址时 *ripRel = true）
 std::size_t InsnLength(const std::uint8_t* p, bool* ripRel = nullptr, bool* branch = nullptr);
 
+// 函数开头整段改道（MinHook 那种）：site 换成 jmp → detour；*orig 指向「搬走的开头 + 跳回」，调它就是调原函数。
+// 开头里的 RIP 相对寻址按新位置改写位移（arena 太远改不了就失败）；开头已经是别人的 jmp rel32 也接得上。
+// *orig 在改 site 之前设好。不挂起别的线程：在 DllMain 里、游戏还没跑这些函数时用。
+bool InstallDetour(std::uintptr_t site, const void* detour, void** orig);
+
 // 「call 闸门」：site 是一条 5 字节 call rel32。*flag == skipWhen 时跳过这次调用
 // （setOnSkip >= 0 时顺手把 *flag 改成它），否则照常调用原目标。
 bool InstallCallGate(std::uintptr_t site, volatile std::int32_t* flag,
@@ -86,6 +91,8 @@ bool InstallCallGate(std::uintptr_t site, volatile std::int32_t* flag,
 
 // 特征码查找，pattern 形如 "48 8B CB ?? 50"
 std::vector<std::uintptr_t> FindAll(std::uintptr_t begin, std::size_t len, const char* pattern);
+// 按位的特征码（QuestLoader 的写法）："01001... 10001001 ..."，每 8 个 0 / 1 / . 一个字节，. 是不管
+std::vector<std::uintptr_t> FindBits(std::uintptr_t begin, std::size_t len, const char* bits);
 
 // 当前模块的 .text 范围
 bool TextRange(std::uintptr_t moduleBase, std::uintptr_t& begin, std::size_t& len);

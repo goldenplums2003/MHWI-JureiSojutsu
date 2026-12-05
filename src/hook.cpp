@@ -387,6 +387,116 @@ std::size_t CopyPrologue(std::uintptr_t site, std::size_t need, std::vector<std:
     return n;
 }
 
+namespace {
+// RIP 相对寻址的位移在指令里的位置：跳过前缀、REX、操作码，ModRM 后面紧跟着就是（RIP 相对没有 SIB）
+std::size_t RipDispOffset(const std::uint8_t* p)
+{
+    const std::uint8_t* q = p;
+    while (*q == 0x66 || *q == 0xF2 || *q == 0xF3) ++q;
+    if ((*q & 0xF0) == 0x40) ++q;
+    if (*q == 0xC4 || *q == 0xC5) return 0;   // VEX 的不搬
+    if (*q == 0x0F) {
+        ++q;
+        if (*q == 0x38 || *q == 0x3A) ++q;
+    }
+    ++q;                                      // 操作码
+    return (std::size_t)(q - p) + 1;          // ModRM 之后
+}
+} // namespace
+
+bool InstallDetour(std::uintptr_t site, const void* detour, void** orig)
+{
+    const std::uint8_t* p = reinterpret_cast<const std::uint8_t*>(site);
+    struct Fix { std::size_t at, end; std::uintptr_t target; };   // 位移在跳板里的位置、指令末尾、原来指向哪
+    std::vector<Fix> fixes;
+    Emitter t(64);
+    std::size_t n = 0;
+    if (p[0] == 0xE9) {   // 已经被别人挂了：原函数 = 接着走它的钩子
+        std::int32_t rel = 0;
+        std::memcpy(&rel, p + 1, 4);
+        t.jmpAbs(site + 5 + (std::intptr_t)rel);
+        n = 5;
+    } else {
+        while (n < 5) {
+            bool rip = false, br = false;
+            const std::size_t len = InsnLength(p + n, &rip, &br);
+            if (!len || br || n + len > 16) return false;
+            if (rip) {
+                const std::size_t off = RipDispOffset(p + n);
+                if (!off || off + 4 > len) return false;
+                std::int32_t d = 0;
+                std::memcpy(&d, p + n + off, 4);
+                fixes.push_back({t.size() + off, t.size() + len, site + n + len + (std::intptr_t)d});
+            }
+            t.raw(p + n, len);
+            n += len;
+        }
+        t.jmpAbs(site + n);
+    }
+    const std::uintptr_t tramp = Commit(t);
+    if (!tramp) return false;
+    for (const Fix& f : fixes) {
+        const std::int64_t d = (std::int64_t)f.target - (std::int64_t)(tramp + f.end);
+        if (d < INT32_MIN || d > INT32_MAX) return false;
+        const std::int32_t d32 = (std::int32_t)d;
+        if (!WriteMem(tramp + f.at, &d32, 4)) return false;
+    }
+    std::uintptr_t to = reinterpret_cast<std::uintptr_t>(detour);
+    if (!InRel32(site + 5, to)) {   // detour 在我们的 DLL 里，一般远：arena 里放一条远跳
+        Emitter r(16);
+        r.jmpAbs(to);
+        to = Commit(r);
+        if (!to) return false;
+    }
+    *orig = reinterpret_cast<void*>(tramp);
+    return PatchJump(site, n, to);
+}
+
+std::vector<std::uintptr_t> FindBits(std::uintptr_t begin, std::size_t len, const char* bits)
+{
+    std::vector<std::uint8_t> val, mask;
+    std::uint8_t v = 0, m = 0;
+    int nb = 0;
+    for (const char* c = bits; *c; ++c) {
+        if (*c != '0' && *c != '1' && *c != '.') continue;
+        v = (std::uint8_t)((v << 1) | (*c == '1'));
+        m = (std::uint8_t)((m << 1) | (*c != '.'));
+        if (++nb == 8) { val.push_back(v); mask.push_back(m); v = m = 0; nb = 0; }
+    }
+    std::vector<std::uintptr_t> hits;
+    if (val.empty() || nb || len < val.size()) return hits;
+    // 锚点：挑一个完全确定、又不太常见的字节，用 memchr 跳着找
+    std::size_t k = val.size();
+    for (std::size_t i = 0; i < val.size(); ++i) {
+        if (mask[i] != 0xFF) continue;
+        const std::uint8_t b = val[i];
+        const bool common = b == 0x00 || b == 0xFF || b == 0xCC || b == 0x48 || b == 0x89 || b == 0x8B;
+        if (k == val.size() || !common) k = i;
+        if (!common) break;
+    }
+    const std::uint8_t* base = reinterpret_cast<const std::uint8_t*>(begin);
+    const std::size_t last = len - val.size();   // 最后一个可能的起点
+    auto match = [&](const std::uint8_t* s) {
+        for (std::size_t i = 0; i < val.size(); ++i)
+            if ((s[i] & mask[i]) != val[i]) return false;
+        return true;
+    };
+    if (k == val.size()) {
+        for (std::size_t s = 0; s <= last; ++s)
+            if (match(base + s)) hits.push_back(begin + s);
+        return hits;
+    }
+    const std::uint8_t* q = base + k;
+    const std::uint8_t* end = base + last + k + 1;
+    while (q < end) {
+        q = static_cast<const std::uint8_t*>(std::memchr(q, val[k], end - q));
+        if (!q) break;
+        if (match(q - k)) hits.push_back(reinterpret_cast<std::uintptr_t>(q - k));
+        ++q;
+    }
+    return hits;
+}
+
 std::vector<std::uintptr_t> FindAll(std::uintptr_t begin, std::size_t len, const char* pattern)
 {
     std::vector<int> pat;
