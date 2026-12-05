@@ -57,6 +57,11 @@ std::atomic<bool> g_panelOk{true};
 std::atomic<bool> g_kbm{false};        // 最近用的是键鼠（出招表显示键鼠的键）
 bool g_high = false;                   // 高台招式（两足时切过去，招式表换成 [High]）
 std::atomic<ULONGLONG> g_aiWantsAt{0}; // AI 最近一次想发新动作（被拦下）：说明当前动作在它看来已经结束了
+std::atomic<ULONGLONG> g_thinkAt{0};   // 最近一次 OnThink（游戏调 AI 更新）
+// 主循环替 OnThink 续心跳（MainTick，只在主循环线程里碰）
+int g_tickCur = -1;
+float g_tickFrame = -1;
+int g_keepLogged = -1;                 // 上次记「由主循环维持」的动作，同一个动作只记一次
 double g_moveRestart = 0;              // 上次重新起步（走路 / 飞行移动自己停了）
 float g_turnFrom = 0;                  // 转身动作开始时的朝向
 double g_turnOffUntil = 0;             // 转身动作没转过去：这之前急转弯也只边走边转
@@ -381,6 +386,35 @@ void SetConfig(std::shared_ptr<const Config> c)
 std::uintptr_t Monster() { return g_mon.load(); }
 bool Live() { return g_mon.load() && pad::Live(); }
 
+void MainTick()
+{
+    const std::uintptr_t m = g_mon.load();
+    if (!m || !Readable(m + kActCur + 4, 4) || !Readable(m + kAnimLayer, 8)) return;
+    const int cur = Rd<int>(m + kActCur + 4);
+    const std::uintptr_t al = P(m + kAnimLayer);
+    const float frame = al && Readable(al + 0x10C, 4) ? Rd<float>(al + 0x10C) : -1.0f;
+    const bool moving = cur != g_tickCur || frame != g_tickFrame;   // 动画在走（单人暂停时不走：照旧交还手柄）
+    g_tickCur = cur;
+    g_tickFrame = frame;
+    const std::string& name = Name(cur);
+    if (!moving || !Reaction(name) || IsDead(name)) return;
+    if (::GetTickCount64() - g_thinkAt.load() < 200) return;        // AI 更新照常在跑：心跳由 OnThink 给
+    pad::Beat();
+    if (cur != g_keepLogged) {
+        g_keepLogged = cur;
+        Log("操控：受击动作 %d（%s）期间 AI 未更新，由主循环维持操控", cur, name.c_str());
+    }
+}
+
+int CurrentAction(std::string& name)
+{
+    const std::uintptr_t m = g_mon.load();
+    if (!m || !Readable(m + kActCur + 4, 4)) return -1;
+    const int cur = Rd<int>(m + kActCur + 4);
+    name = Name(cur);
+    return cur;
+}
+
 // 转阶段 / 劫火动作发生时推进阶段（P1转P2：157~167，P2转P3 和 P3 劫火：168~197）
 void NotePhase(int id)
 {
@@ -462,6 +496,7 @@ bool Start(std::uintptr_t m, std::string& err)
     g_specialWait = -1;
     g_high = false;
     g_aiWantsAt = 0;
+    g_keepLogged = -1;
     g_moveRestart = 0;
     g_turnOffUntil = 0;
     g_restartLogs = 0;
@@ -561,6 +596,7 @@ bool OnThink(std::uintptr_t m)
     const float dt = g_lastTick > 0 ? (float)std::fmin(0.1, now - g_lastTick) : 0.0f;
     g_lastTick = now;
     pad::Beat();
+    g_thinkAt = ::GetTickCount64();
     keys::Poll();
     HandleLaunches(now);
 

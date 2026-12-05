@@ -16,6 +16,10 @@ bool Start(std::uintptr_t mon, std::string& err);   // 主循环线程里调
 void Stop();
 std::uintptr_t Monster();                            // 正在操控的怪（0 = 没在操控）
 bool Live();                                         // 在操控，且黑龙 1 秒内更新过（任务结束、过场时为 false）
+// 主循环每帧调。受击反应（硬直、倒地、抓钩、陷阱、麻痹……）期间游戏不调 AI 更新，OnThink 不来，
+// 心跳会断、手柄交还猎人：当前动作是受击反应、动画还在走，就由这里续上
+void MainTick();
+int CurrentAction(std::string& name);                // 正在操控的黑龙当前动作（没在操控返回 -1），日志用
 void SetPaused(bool paused);                         // 菜单开着：不读手柄，黑龙待机
 
 // 阶段：黑龙每次发起动作都调（不管在不在操控），看到转阶段动作就推进；换了一只黑龙就回到 P1

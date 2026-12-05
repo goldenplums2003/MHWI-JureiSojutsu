@@ -229,6 +229,7 @@ void MainUpdate(double& findMs)
         const std::uintptr_t c = control::Monster();
         if (c && (c != g_fatalis.load() || !InScene())) { control::Stop(); Log("操控：目标已失效，已停止"); }
     }
+    control::MainTick();
 
     // 菜单：开着时手柄全部交给游戏、操控暂停。关掉后要持续 0.25 秒没界面才恢复（翻菜单页时会短暂清零）
     const bool menuNow = MenuOpen(Self());
@@ -748,7 +749,9 @@ DWORD WINAPI Worker(LPVOID)
         const bool idle = ctl && !control::Live();
         if (idle != monIdle) {
             monIdle = idle;
-            if (ctl) Log(idle ? "操控：黑龙停止更新，手柄交还游戏" : "操控：黑龙恢复更新");
+            std::string act;
+            const int id = control::CurrentAction(act);
+            if (ctl) Log(idle ? "操控：黑龙停止更新（动作 %d，%s），手柄交还游戏" : "操控：黑龙恢复更新（动作 %d，%s）", id, act.c_str());
         }
         // 黑龙血条和出招表：操控中、没有菜单开着时画（不拦输入；出招表可用 Share / Tab 隐藏）。
         // 两样都关着也开着特效层：游戏窗口的消息过滤（挡猎人的键鼠）要靠它换上的窗口过程
