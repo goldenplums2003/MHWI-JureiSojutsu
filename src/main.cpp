@@ -18,6 +18,8 @@
 #include <cstdlib>
 #include <algorithm>
 #include <deque>
+#include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -32,6 +34,7 @@
 #include "kbmfilter.h"
 #include "keys.h"
 #include "log.h"
+#include "monsters.h"
 #include "overlay.h"
 #include "pad.h"
 #include "panel.h"
@@ -42,7 +45,7 @@ using namespace game;
 
 namespace {
 
-const char* const kVersion = "1.0.2";
+const char* const kVersion = "1.0.3";
 
 HMODULE g_module = nullptr;
 std::wstring g_dir;
@@ -80,15 +83,74 @@ std::shared_ptr<const Config> Cfg()
 
 std::uintptr_t FindFatalis()
 {
-    Reader rd;   // 128 格逐个读：同一块内存只问一次系统
-    const std::uintptr_t arr = rd.P(rd.P(pMonsterArray) + 0x38);
-    if (!arr) return 0;
-    for (int i = 0; i < 128; ++i) {
-        const std::uintptr_t c = rd.P(arr + i * 8);
-        const std::uintptr_t m = c ? rd.P(c + 0x138) : 0;
-        if (m && rd.Rd<std::uint32_t>(m + kMonType) == kFatalis) return m;
+    mons::Scan();
+    return mons::Find(kFatalis);
+}
+
+// 血量设置：每只怪第一次见到时记下原本的最大血量，按设置的百分比改最大血量，当前血量按比例跟着换算。
+// 只在主循环线程里碰
+struct HpState {
+    float base;      // 原本的最大血量
+    float applied;   // 已经按哪个百分比改过
+};
+std::map<std::uintptr_t, HpState> g_hp;
+
+void ApplyHp(const Config& cfg, const std::vector<mons::Mon>& list)
+{
+    std::map<std::uintptr_t, HpState> keep;
+    for (const mons::Mon& x : list) {
+        const std::uintptr_t hp = P(x.m + kHealth);
+        if (!hp || !Writable(hp + 0x60, 8)) continue;
+        const float max = Rd<float>(hp + 0x60), cur = Rd<float>(hp + 0x64);
+        if (max <= 0) continue;
+        auto it = g_hp.find(x.m);
+        HpState s = it != g_hp.end() ? it->second : HpState{max, 100.0f};
+        const float want = x.type == kFatalis ? cfg.fatalisHp
+                         : (x.type == kRajang || x.type == kFuriousRajang) ? cfg.rajangHp : 100.0f;
+        // 最大血量被别处改了（换了一只怪、别的模组）：以现在的为准，重新算
+        if (it != g_hp.end() && std::fabs(max - s.base * s.applied / 100.0f) > 1.0f) s = HpState{max, 100.0f};
+        if (std::fabs(want - s.applied) >= 0.5f && cur > 0) {
+            const float newMax = s.base * want / 100.0f;
+            Wr<float>(hp + 0x60, newMax);
+            Wr<float>(hp + 0x64, cur / max * newMax);
+            Log("血量：%s 最大血量 %.0f → %.0f（原本的 %.0f%%），当前 %.0f → %.0f", mons::Name(x.type), max, newMax, want, cur,
+                cur / max * newMax);
+            s.applied = want;
+        }
+        keep[x.m] = s;
     }
-    return 0;
+    g_hp.swap(keep);   // 不在场上的怪丢掉（下次同一地址出现的是新怪）
+}
+
+// 声音剔除：游戏按镜头到怪物的距离掐掉怪物的动作音效（金狮子 80 米，黑龙不剔除）。
+// 操控时镜头拉在黑龙身后几十米，别的怪稍远一点就没声，操控期间改成不剔除，停止后还原
+std::map<std::uintptr_t, float> g_cull;   // 怪物 → 原本的剔除距离
+
+void UpdateCulling(bool live, const std::vector<mons::Mon>& list)
+{
+    for (const mons::Mon& x : list) {
+        const std::uintptr_t comp = P(x.m + kEmSound);
+        if (!comp || !Writable(comp + kEmSoundCull, 4) || P(comp) != kVtEmSound || P(comp + kEmSoundOwner) != x.m) continue;
+        const float d = Rd<float>(comp + kEmSoundCull);
+        if (live && d > 0) {
+            g_cull[x.m] = d;
+            Wr<float>(comp + kEmSoundCull, -1.0f);
+            Log("声音：%s 的音效剔除距离 %.0f 已改为不剔除", mons::Name(x.type), d);
+        } else if (!live) {
+            auto it = g_cull.find(x.m);
+            if (it != g_cull.end() && d < 0) {
+                Wr<float>(comp + kEmSoundCull, it->second);
+                Log("声音：%s 的音效剔除距离已还原为 %.0f", mons::Name(x.type), it->second);
+            }
+        }
+    }
+    if (!live) g_cull.clear();
+    else
+        for (auto it = g_cull.begin(); it != g_cull.end();) {   // 已离场的怪不再记
+            bool here = false;
+            for (const mons::Mon& x : list) here |= x.m == it->first;
+            it = here ? std::next(it) : g_cull.erase(it);
+        }
 }
 
 void DumpMonster(std::uintptr_t m)
@@ -228,6 +290,9 @@ void MainUpdate(double& findMs)
         // 黑龙没了（任务结束、换场景）：停止操控
         const std::uintptr_t c = control::Monster();
         if (c && (c != g_fatalis.load() || !InScene())) { control::Stop(); Log("操控：目标已失效，已停止"); }
+        const std::vector<mons::Mon> list = mons::List();
+        ApplyHp(*Cfg(), list);
+        UpdateCulling(control::Live(), list);
     }
     control::MainTick();
 

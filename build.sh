@@ -49,7 +49,7 @@ fi
 if [ "$WHAT" = "dll" ] || [ "$WHAT" = "all" ]; then
     echo "==> JureiSojutsu.dll"
     imgui_objs
-    g++ -shared $COMMON -s -I$IM -o out/JureiSojutsu.dll src/main.cpp src/control.cpp src/config.cpp src/pad.cpp \
+    g++ -shared $COMMON -s -I$IM -o out/JureiSojutsu.dll src/main.cpp src/control.cpp src/monsters.cpp src/config.cpp src/pad.cpp \
         src/keys.cpp src/kbmfilter.cpp src/cursorfilter.cpp src/teamchat.cpp src/ui.cpp \
         src/panel.cpp src/overlay.cpp src/hook.cpp src/log.cpp $IMGUI_OBJS \
         -ld3d11 -ld3dcompiler -ldxgi -ldwmapi -limm32 -lgdi32 -lole32 -luuid -ldxguid

@@ -176,6 +176,25 @@ int main()
     CHECK(land == 1 && r.keys[kFly].size() == 8, "两边都清空的招式也留着");
     CHECK(r.partyMessage && r.partyText == m.partyText && !r.invincible && r.camHeight == 1234 && r.panelKey == 0,
           "全队消息、无敌、镜头、面板键都写回了");
+    // 血量、怪物血条、仇恨
+    CHECK(c.fatalisHp == 100 && c.rajangHp == 100 && c.monsterHpBar && c.monsterAggro, "默认血量 100%%、怪物血条和仇恨开");
+    {
+        Config h = c;
+        h.fatalisHp = 150;
+        h.rajangHp = 40;
+        h.monsterHpBar = false;
+        h.monsterAggro = false;
+        Config hr;
+        std::string e;
+        ParseConfig(ConfigText(h), hr, e);
+        CHECK(hr.fatalisHp == 150 && hr.rajangHp == 40 && !hr.monsterHpBar && !hr.monsterAggro, "血量、怪物血条、仇恨写回了");
+        Config cl;
+        ParseConfig("[General]\r\nFatalisHp = 0\r\nRajangHp = 99999\r\n", cl, e);
+        CHECK(cl.fatalisHp == 10 && cl.rajangHp == 1000, "血量超出范围按 10%% ~ 1000%% 截断（%.0f / %.0f）", cl.fatalisHp, cl.rajangHp);
+        Config old;
+        ParseConfig("[General]\r\nAutoAim = 1\r\n", old, e);
+        CHECK(old.fatalisHp == 100 && old.monsterAggro, "老设置文件没有这几行：用默认值");
+    }
     std::string allow;
     for (const auto& a : r.aiAllow) allow += std::to_string(a.first) + "-" + std::to_string(a.second) + " ";
     CHECK(r.aiAllow.size() == 5 && AiAllowed(r, 75) && AiAllowed(r, 81) && !AiAllowed(r, 74) && AiAllowed(r, 6) &&

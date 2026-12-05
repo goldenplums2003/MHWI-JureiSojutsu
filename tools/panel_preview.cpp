@@ -11,6 +11,7 @@
 #include "../src/config.h"
 #include "../src/ui.h"
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "backends/imgui_impl_dx11.h"
 
 // ImGui 的断言（见 src/imgui_user.h）：插件里记日志，这里打出来，预览时就能看到用法错误
@@ -115,7 +116,7 @@ int wmain(int argc, wchar_t** argv)
     m.cfg = &cfg;
     m.version = "0.2 测试版";
 
-    struct Shot { int page, stance; const wchar_t* name; const char* status; };
+    struct Shot { int page, stance; const wchar_t* name; const char* status; float scroll = 0; };
     const Shot shots[] = {
         {0, 0, L"preview_moves_l2.png", ""},
         {0, 2, L"preview_moves_fly.png", ""},
@@ -124,6 +125,8 @@ int wmain(int argc, wchar_t** argv)
         {2, 0, L"preview_camera.png", ""},
         {3, 0, L"preview_settings.png", "咒灵操术：开始操控（Share 显示 / 隐藏出招表）"},
         {3, 0, L"preview_ime.png", ""},
+        {3, 0, L"preview_settings_more.png", "", 600},
+        {3, 0, L"preview_settings_end.png", "", 99999},
     };
     bool first = true;
     for (const Shot& s : shots) {
@@ -146,6 +149,9 @@ int wmain(int argc, wchar_t** argv)
             ImGui::SetNavCursorVisible(true);
             FakeScene(ImGui::GetBackgroundDrawList(), (float)W, (float)H);
             ui::Draw(m, (float)W, (float)H);
+            if (s.scroll > 0)   // 设置页很长：把内容区往下滚，下一帧生效
+                for (ImGuiWindow* win : GImGui->Windows)
+                    if (std::string(win->Name).find("##content") != std::string::npos) ImGui::SetScrollY(win, s.scroll);
             ImGui::Render();
             const float clear[4] = {0, 0, 0, 1};
             ctx->OMSetRenderTargets(1, &rtv, nullptr);

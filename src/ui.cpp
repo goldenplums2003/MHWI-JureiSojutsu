@@ -728,6 +728,7 @@ void PageSettings(Model& m)
         ch |= SliderRow("##hw", "血条长度", &c.hpBarWidth, 200, 1200);
         if (ch) m.reqSave = true;
     }
+    if (ToggleRow("##mhp", "其他怪物血条", &c.monsterHpBar)) m.reqSave = true;
     if (ToggleRow("##rd", "小地图以黑龙为中心", &c.radarFollow)) m.reqSave = true;
     int style = c.psButtons ? 0 : 1;
     static const char* const kStyles[] = {"PS", "Xbox"};
@@ -744,7 +745,12 @@ void PageSettings(Model& m)
     }
 
     Section("操控");
-    if (ToggleRow("##aim", "自动瞄准最近的猎人", &c.autoAim)) m.reqSave = true;
+    if (ToggleRow("##aim", "自动瞄准最近的目标", &c.autoAim)) m.reqSave = true;
+    if (ToggleRow("##aggro", "其他怪物专打黑龙", &c.monsterAggro)) m.reqSave = true;
+
+    Section("血量");
+    if (SliderRow("##fhp", "黑龙", &c.fatalisHp, 10, 500, false, "%.0f%%")) m.reqSave = true;
+    if (SliderRow("##rhp", "金狮子", &c.rajangHp, 10, 500, false, "%.0f%%")) m.reqSave = true;
 
     Section("快捷键");
     ChipHeader("手柄", "键盘");

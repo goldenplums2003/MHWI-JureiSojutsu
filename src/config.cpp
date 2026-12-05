@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <xinput.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <sstream>
@@ -29,7 +30,8 @@ const char* const kDefault =
     "CameraMargin = 600    ; 镜头离身体多远\r\n"
     "CameraShoulder = 0    ; 镜头左右偏移（0 = 黑龙在画面正中）\r\n"
     "TurnSpeed = 180       ; 转身速度（度/秒）\r\n"
-    "AutoAim = 1           ; 自动瞄准最近的猎人（0 = 朝摇杆或镜头方向）\r\n"
+    "AutoAim = 1           ; 自动瞄准最近的猎人或怪物（0 = 朝摇杆或镜头方向）\r\n"
+    "MonsterAggro = 1      ; 操控时其他大型怪物以黑龙为目标\r\n"
     "AimDistance = 3000    ; 招式瞄准距离\r\n"
     "LoopTime = 2.5        ; 龙车等持续动作的时长（秒）\r\n"
     "EarForward = 1500     ; 听声音的位置：黑龙前方多远\r\n"
@@ -41,6 +43,9 @@ const char* const kDefault =
     "HpBarX = 100          ; 血条位置和长度（按 1080p 算）\r\n"
     "HpBarY = 22\r\n"
     "HpBarWidth = 500\r\n"
+    "MonsterHpBar = 1      ; 右上角显示其他大型怪物的血条\r\n"
+    "FatalisHp = 100       ; 黑龙血量（原本的百分之几，100 = 不改）\r\n"
+    "RajangHp = 100        ; 金狮子血量（原本的百分之几，100 = 不改）\r\n"
     "RadarFollow = 1       ; 小地图以黑龙为中心\r\n"
     "Invincible = 1        ; 操控时猎人无敌\r\n"
     "PartyMessage = 0      ; 开始操控时发全队消息\r\n"
@@ -384,6 +389,7 @@ bool ParseConfig(const std::string& text, Config& c, std::string& err)
             else if (k == "TurnSpeed") out.turnSpeed = f;
             else if (k == "AimDistance") out.aimDistance = f;
             else if (k == "AutoAim") out.autoAim = on;
+            else if (k == "MonsterAggro") out.monsterAggro = on;
             else if (k == "LoopTime") out.loopTime = f;
             else if (k == "EarForward") out.earForward = f;
             else if (k == "EarHeight") out.earHeight = f;
@@ -395,6 +401,9 @@ bool ParseConfig(const std::string& text, Config& c, std::string& err)
             else if (k == "HpBarX") out.hpBarX = f;
             else if (k == "HpBarY") out.hpBarY = f;
             else if (k == "HpBarWidth") out.hpBarWidth = f;
+            else if (k == "MonsterHpBar") out.monsterHpBar = on;
+            else if (k == "FatalisHp") out.fatalisHp = std::fmin(1000.0f, std::fmax(10.0f, f));
+            else if (k == "RajangHp") out.rajangHp = std::fmin(1000.0f, std::fmax(10.0f, f));
             else if (k == "Invincible") out.invincible = on;
             else if (k == "PartyMessage") out.partyMessage = on;
             else if (k == "PartyText") out.partyText = v;
@@ -496,7 +505,8 @@ std::string ConfigText(const Config& c)
     kvLine("CameraMargin", Num(c.camMargin), "镜头离身体多远");
     kvLine("CameraShoulder", Num(c.camShoulder), "镜头左右偏移（0 = 黑龙在画面正中）");
     kvLine("TurnSpeed", Num(c.turnSpeed), "转身速度（度/秒）");
-    kvLine("AutoAim", c.autoAim ? "1" : "0", "自动瞄准最近的猎人（0 = 朝摇杆或镜头方向）");
+    kvLine("AutoAim", c.autoAim ? "1" : "0", "自动瞄准最近的猎人或怪物（0 = 朝摇杆或镜头方向）");
+    kvLine("MonsterAggro", c.monsterAggro ? "1" : "0", "操控时其他大型怪物以黑龙为目标");
     kvLine("AimDistance", Num(c.aimDistance), "招式瞄准距离");
     kvLine("LoopTime", Num(c.loopTime), "龙车等持续动作的时长（秒）");
     kvLine("EarForward", Num(c.earForward), "听声音的位置：黑龙前方多远");
@@ -508,6 +518,9 @@ std::string ConfigText(const Config& c)
     kvLine("HpBarX", Num(c.hpBarX), "血条位置和长度（按 1080p 算）");
     kvLine("HpBarY", Num(c.hpBarY), nullptr);
     kvLine("HpBarWidth", Num(c.hpBarWidth), nullptr);
+    kvLine("MonsterHpBar", c.monsterHpBar ? "1" : "0", "右上角显示其他大型怪物的血条");
+    kvLine("FatalisHp", Num(c.fatalisHp), "黑龙血量（原本的百分之几，100 = 不改）");
+    kvLine("RajangHp", Num(c.rajangHp), "金狮子血量（原本的百分之几，100 = 不改）");
     kvLine("RadarFollow", c.radarFollow ? "1" : "0", "小地图以黑龙为中心");
     kvLine("Invincible", c.invincible ? "1" : "0", "操控时猎人无敌");
     kvLine("PartyMessage", c.partyMessage ? "1" : "0", "开始操控时发全队消息");

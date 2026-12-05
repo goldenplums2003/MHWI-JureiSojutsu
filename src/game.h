@@ -56,6 +56,25 @@ constexpr std::uintptr_t kRageActive = 0x1BE44;           // int，非 0 = 发�
 constexpr std::uintptr_t kRageState = 0x1BD08;            // 发怒状态结构（内嵌在怪物里）
 constexpr std::uintptr_t kHealth = 0x7670;                // [+0x7670] → 血量：+0x64 当前，+0x60 最大
 constexpr std::uintptr_t kTargetPoint0 = 0x1D710;          // 招式瞄准用的目标点 0（float x, y, z）；N 号 = +N*0x20        // ForceAction 用的动作编号
+constexpr std::uint32_t kRajang = 91, kFuriousRajang = 92;
+
+// ---- 怪物 AI 的当前目标（AI 数据 = [怪物+0x12278]，虚表 0x142F892C0，+0x138 = 怪物自己）----
+// +0xAC0 是弱引用节点 {目标, 链表前, 链表后}，只能用游戏的赋值函数改（kRefAssign）。
+// 游戏锁定怪物为目标时（0x141BAAD00）：赋值目标，再把 +0xA3C 设为 0x14
+constexpr std::uintptr_t kVtEmAi = EXE + 0x2F892C0;
+constexpr std::uintptr_t kAiOwner = 0x138;
+constexpr std::uintptr_t kAiTarget = 0xAC0;
+constexpr std::uintptr_t kAiTargetKind = 0xA3C;
+constexpr std::int32_t kTargetKindMonster = 0x14;
+constexpr std::uintptr_t kRefAssign = EXE + 0x2229160;     // void(管理器, 新对象, 弱引用节点*)
+constexpr std::uintptr_t kRefManager = EXE + 0x51C3BE8;
+
+// ---- 怪物声音组件（[怪物+0xA20]，虚表 0x14324C2F8，+0x68 = 怪物）----
+// +0x84 = 剔除距离：镜头离怪物超过它就停掉动作音效（timeline_culling.wwtc，金狮子 8000，黑龙 -1 = 不剔除）
+constexpr std::uintptr_t kEmSound = 0xA20;
+constexpr std::uintptr_t kVtEmSound = EXE + 0x324C2F8;
+constexpr std::uintptr_t kEmSoundOwner = 0x68;
+constexpr std::uintptr_t kEmSoundCull = 0x84;
 
 // ---- 函数 ----
 constexpr std::uintptr_t kLaunchAction = EXE + 0x1CC5360;   // bool(uEnemy*, u32 id)

@@ -2,6 +2,7 @@
 #include "game.h"
 #include "keys.h"
 #include "log.h"
+#include "monsters.h"
 #include "pad.h"
 
 #include <xinput.h>
@@ -221,18 +222,14 @@ void Aim(std::uintptr_t m, float yawDeg, float dist)
     Wr<float>(m + kTargetPoint0 + 8, Rd<float>(m + kPos + 8) + std::cos(r) * dist);
 }
 
-// 自动瞄准：离黑龙最近的别的猎人（自己停在原地，不算）。联机时猎人在玩家表里挨着排
-bool NearestHunter(std::uintptr_t m, float out[3])
+// 自动瞄准：离黑龙最近的目标——别的猎人（自己停在原地，不算；联机时猎人在玩家表里挨着排）
+// 或别的大型怪物（活着的）
+bool NearestTarget(std::uintptr_t m, float out[3])
 {
-    const std::uintptr_t self = Self();
-    if (!self) return false;
     const float mx = Rd<float>(m + kPos), mz = Rd<float>(m + kPos + 8);
     float best = 0;
     bool found = false;
-    for (int k = -3; k <= 3; ++k) {
-        if (k == 0) continue;
-        const std::uintptr_t e = self + (std::intptr_t)k * (std::intptr_t)kPlayerStride;
-        if (!Readable(e, kPos + 12) || P(e) != kVtPlayer) continue;
+    auto consider = [&](std::uintptr_t e) {
         const float x = Rd<float>(e + kPos), y = Rd<float>(e + kPos + 4), z = Rd<float>(e + kPos + 8);
         const float d = (x - mx) * (x - mx) + (z - mz) * (z - mz);
         if (!found || d < best) {
@@ -242,8 +239,46 @@ bool NearestHunter(std::uintptr_t m, float out[3])
             out[2] = z;
             found = true;
         }
+    };
+    if (const std::uintptr_t self = Self()) {
+        for (int k = -3; k <= 3; ++k) {
+            if (k == 0) continue;
+            const std::uintptr_t e = self + (std::intptr_t)k * (std::intptr_t)kPlayerStride;
+            if (Readable(e, kPos + 12) && P(e) == kVtPlayer) consider(e);
+        }
+    }
+    for (const mons::Mon& x : mons::List()) {
+        float cur = 0, max = 0;
+        if (x.m != m && Readable(x.m + kPos, 12) && mons::Health(x.m, cur, max) && cur > 0) consider(x.m);
     }
     return found;
+}
+
+// 仇恨：别的大型怪物的 AI 目标不是被操控的怪时，照游戏自己锁定怪物目标的做法改过来（弱引用赋值 + 目标类型）。
+// 在那只怪的 AI 更新开头调（AI 线程），不打断它正在做的动作，下一次出招就冲着黑龙来
+std::atomic<int> g_aggroLogs{0};
+void KeepAggro(std::uintptr_t other, std::uintptr_t mon)
+{
+    float cur = 0, max = 0;
+    if (!mons::Health(other, cur, max) || cur <= 0 || !mons::Health(mon, cur, max) || cur <= 0) return;
+    const std::uintptr_t ai = P(other + kAiData);
+    if (!ai || !Readable(ai + kAiTarget, 8) || P(ai) != kVtEmAi || P(ai + kAiOwner) != other) return;
+    const std::uintptr_t was = P(ai + kAiTarget);
+    if (was == mon) return;
+    static const bool codeOk = CodeIs(kRefAssign, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57});
+    if (!codeOk) {
+        if (g_aggroLogs.exchange(1000) < 1000) Log("仇恨：弱引用赋值函数字节不匹配，未修改目标");
+        return;
+    }
+    using RefAssignFn = void (*)(std::uintptr_t, std::uintptr_t, std::uintptr_t);
+    reinterpret_cast<RefAssignFn>(kRefAssign)(kRefManager, mon, ai + kAiTarget);
+    Wr<std::int32_t>(ai + kAiTargetKind, kTargetKindMonster);
+    if (g_aggroLogs.load() < 20) {
+        ++g_aggroLogs;
+        const std::uintptr_t self = Self();
+        Log("仇恨：怪物 %p（%u）的目标由 %s 改为被操控的怪物", (void*)other, Rd<std::uint32_t>(other + kMonType),
+            !was ? "无" : was == self ? "自己的猎人" : P(was) == kVtPlayer ? "其他猎人" : "其他对象");
+    }
 }
 
 // 这个动作要在什么姿态下放（落地动作名以 L2_/L4_ 开头，但要在飞行中放）
@@ -588,7 +623,13 @@ void HandleLaunches(double now)
 
 bool OnThink(std::uintptr_t m)
 {
-    if (!m || m != g_mon.load()) return false;
+    if (!m) return false;
+    if (m != g_mon.load()) {
+        // 别的怪：只管仇恨，AI 照常跑
+        const std::uintptr_t mon = g_mon.load();
+        if (mon && pad::Live() && Cfg()->monsterAggro) KeepAggro(m, mon);
+        return false;
+    }
     std::lock_guard<std::recursive_timed_mutex> lk(g_mx);
     if (m != g_mon.load()) return false;
     const auto cfg = Cfg();
@@ -710,7 +751,7 @@ bool OnThink(std::uintptr_t m)
     float hunter[3];
     if (airborne && !g_run.active) {
         Aim(m, YawOf(m), cfg->aimDistance);
-    } else if (cfg->autoAim && NearestHunter(m, hunter)) {
+    } else if (cfg->autoAim && NearestTarget(m, hunter)) {
         Wr<float>(m + kTargetPoint0, hunter[0]);
         Wr<float>(m + kTargetPoint0 + 4, hunter[1]);
         Wr<float>(m + kTargetPoint0 + 8, hunter[2]);

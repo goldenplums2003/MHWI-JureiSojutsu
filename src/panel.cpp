@@ -1,7 +1,9 @@
 #include "panel.h"
 #include "config.h"
 #include "control.h"
+#include "game.h"
 #include "keys.h"
+#include "monsters.h"
 
 #include <windows.h>
 #include <algorithm>
@@ -29,38 +31,77 @@ const ImU32 kHpTop = IM_COL32(222, 70, 50, 255);
 const ImU32 kHpBottom = IM_COL32(150, 30, 22, 255);
 const ImU32 kTrail = IM_COL32(236, 196, 120, 220);  // 刚掉的那段血，停一下再缩回去
 
-float g_trail = -1;        // 掉血残影的长度（0..1）
-float g_lastHp = -1;
-double g_trailHold = 0;
+// 掉血残影：刚掉的那段停 0.6 秒再缩回去。每条血条一份
+struct Trail {
+    std::uintptr_t who = 0;
+    float len = -1;          // 残影的长度（0..1）
+    float lastHp = -1;
+    double hold = 0;
+};
+Trail g_selfTrail;
+Trail g_otherTrail[3];
 
-void DrawHpBar(const Config& c, float S)
+float HpBoxHeight(float S) { return 8 * S * 2 + 18 * S + 5 * S + 14 * S; }
+
+// 一条血条：x0, y0 是框内左上（不含左右边距），返回框的高度
+float DrawHpBar(Trail& t, std::uintptr_t who, const char* name, float cur, float max, float x0, float y0, float w, float S)
 {
-    float cur = 0, max = 0;
-    if (!control::Health(cur, max)) return;
+    if (t.who != who) t = Trail{who};
     const float pct = std::min(1.0f, std::max(0.0f, cur / max));
     const double now = ImGui::GetTime();
-    if (g_lastHp >= 0 && cur < g_lastHp) g_trailHold = now + 0.6;
-    g_lastHp = cur;
-    if (g_trail < pct) g_trail = pct;
-    else if (now > g_trailHold) g_trail = std::max(pct, g_trail - ImGui::GetIO().DeltaTime * 0.3f);
+    if (t.lastHp >= 0 && cur < t.lastHp) t.hold = now + 0.6;
+    t.lastHp = cur;
+    if (t.len < pct) t.len = pct;
+    else if (now > t.hold) t.len = std::max(pct, t.len - ImGui::GetIO().DeltaTime * 0.3f);
 
-    const float x0 = c.hpBarX * S, y0 = c.hpBarY * S, w = c.hpBarWidth * S;
     const float pad = 8 * S, nameH = 18 * S, numH = 15 * S, barH = 14 * S;
     const float barY = y0 + pad + nameH + 5 * S;
-    const float boxH = barY + barH + pad - y0;
+    const float boxH = HpBoxHeight(S);
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     dl->AddRectFilled(ImVec2(x0 - pad, y0), ImVec2(x0 + w + pad, y0 + boxH), kCover, 8 * S);
     dl->AddRect(ImVec2(x0 - pad, y0), ImVec2(x0 + w + pad, y0 + boxH), kBorder, 8 * S, 0, 1.0f);
-    dl->AddText(g_bold, nameH, ImVec2(x0, y0 + pad * 0.5f), kGold, "\xE9\xBB\x91\xE9\xBE\x99");   // 黑龙
+    dl->AddText(g_bold, nameH, ImVec2(x0, y0 + pad * 0.5f), kGold, name);
     char num[48];
     std::snprintf(num, sizeof(num), "%.0f / %.0f", cur, max);
     const float numW = g_reg->CalcTextSizeA(numH, FLT_MAX, 0, num).x;
     dl->AddText(g_reg, numH, ImVec2(x0 + w - numW, y0 + pad * 0.5f + (nameH - numH)), kText, num);
     dl->AddRectFilled(ImVec2(x0, barY), ImVec2(x0 + w, barY + barH), kHpBack, 3 * S);
-    if (g_trail > pct) dl->AddRectFilled(ImVec2(x0 + w * pct, barY), ImVec2(x0 + w * g_trail, barY + barH), kTrail);
+    if (t.len > pct) dl->AddRectFilled(ImVec2(x0 + w * pct, barY), ImVec2(x0 + w * t.len, barY + barH), kTrail);
     if (pct > 0)
         dl->AddRectFilledMultiColor(ImVec2(x0, barY), ImVec2(x0 + w * pct, barY + barH), kHpTop, kHpTop, kHpBottom, kHpBottom);
     dl->AddRect(ImVec2(x0, barY), ImVec2(x0 + w, barY + barH), kBorder, 3 * S, 0, 1.0f);
+    return boxH;
+}
+
+// 左上：被操控的怪（盖住猎人血条）
+void DrawSelfHp(const Config& c, float S)
+{
+    float cur = 0, max = 0;
+    if (!control::Health(cur, max)) return;
+    const std::uintptr_t m = control::Monster();
+    DrawHpBar(g_selfTrail, m, mons::Name(game::Rd<std::uint32_t>(m + game::kMonType)), cur, max, c.hpBarX * S, c.hpBarY * S,
+              c.hpBarWidth * S, S);
+}
+
+// 右上：别的大型怪物（操控中才画），一条接一条往下排。返回最下面一条的底边（没画返回 0）
+float DrawOtherHp(const Config& c, float w, float S)
+{
+    if (!control::Monster()) return 0;
+    const std::uintptr_t self = control::Monster();
+    const float barW = c.hpBarWidth * S, pad = 8 * S, margin = 24 * S;
+    float y = c.hpBarY * S, bottom = 0;
+    int n = 0;
+    for (const mons::Mon& x : mons::List()) {
+        if (x.m == self || n >= 3) continue;
+        float cur = 0, max = 0;
+        if (!mons::Health(x.m, cur, max) || cur <= 0) continue;
+        const float h = DrawHpBar(g_otherTrail[n], x.m, mons::Name(x.type), cur, max, w - margin - pad - barW, y, barW, S);
+        bottom = y + h;
+        y = bottom + 10 * S;
+        ++n;
+    }
+    for (; n < 3; ++n) g_otherTrail[n] = Trail{};
+    return bottom;
 }
 
 ImFont* Load(ImGuiIO& io, const std::string& dir, std::initializer_list<const char*> names)
@@ -107,7 +148,8 @@ void Draw(float w, float h)
     const auto cfg = control::CurrentConfig();
     if (!cfg || !g_reg) return;
     const float S = std::max(0.6f, h / 1080.0f);
-    if (cfg->hpBar) DrawHpBar(*cfg, S);
+    if (cfg->hpBar) DrawSelfHp(*cfg, S);
+    const float otherBottom = cfg->monsterHpBar ? DrawOtherHp(*cfg, w, S) : 0;
     if (!control::PanelVisible()) return;
     const int stance = control::Stance();
     static const char* const kStanceName[4] = {"两足", "四足", "飞行", "高台"};
@@ -136,7 +178,7 @@ void Draw(float w, float h)
     const float titleW = g_bold->CalcTextSizeA(title, FLT_MAX, 0, head.c_str()).x;
     const float panelW = std::max(titleW, keyW + gap + nameW) + pad * 2;
     const float panelH = pad + title + 8 * S + rows.size() * rowH + pad * 0.6f;
-    const float x0 = w - panelW - 24 * S, y0 = 24 * S;
+    const float x0 = w - panelW - 24 * S, y0 = otherBottom > 0 ? otherBottom + 12 * S : 24 * S;   // 右上有怪物血条就排在下面
 
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + panelW, y0 + panelH), kBg, 12 * S);

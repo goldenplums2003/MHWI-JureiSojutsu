@@ -40,7 +40,8 @@ struct Config {
     float camShoulder = 0;       // 镜头左右偏移（0 = 黑龙在画面正中）
     float turnSpeed = 180;       // 走路时转身速度（度/秒）
     float aimDistance = 3000;    // 招式瞄准点在前方多远
-    bool autoAim = true;         // 招式自动瞄准最近的猎人（不含自己）
+    bool autoAim = true;         // 招式自动瞄准最近的目标：别的猎人（不含自己）或别的大型怪物
+    bool monsterAggro = true;    // 操控时别的大型怪物以被操控的怪为目标（不去追留在原地的猎人）
     float loopTime = 2.5f;       // 循环段（龙车冲刺等）最多持续多久（秒）
     float earForward = 1500;     // 听者（耳朵）在黑龙前方多远（靠近头）
     float earHeight = 1000;      // 听者离地多高
@@ -50,6 +51,10 @@ struct Config {
     // 左上角黑龙血条（盖住猎人血条）。位置按 1080p 的像素算，随分辨率缩放
     bool hpBar = true;
     float hpBarX = 100, hpBarY = 22, hpBarWidth = 500;
+    bool monsterHpBar = true;    // 右上角显示别的大型怪物的血条（长度同上）
+    // 血量：原本最大血量的百分比（100 = 不改）。进任务时按它改最大血量，任务中改动按当前血量比例换算
+    float fatalisHp = 100;
+    float rajangHp = 100;        // 金狮子、激昂金狮子
     bool radarFollow = true;     // 小地图以黑龙为中心
     bool invincible = true;      // 操控时猎人无敌（自己的猎人留在原地，别被黑龙或别人打死）
     bool partyMessage = false;   // 开始操控时发一条全队消息

@@ -38,7 +38,8 @@ void SetUsingKeyboard(bool kbm);                     // 用键盘开始操控的
 bool Health(float& cur, float& max);                 // 被操控的黑龙的血量（渲染线程读）
 void SetPanelAvailable(bool ok);                     // 画不出面板时，Share 改成在聊天框列出招表
 
-// cThinkEm::update 钩子里调（AI 之前）：替玩家做这一帧的决定。返回 true = 这只怪正被操控
+// cThinkEm::update 钩子里调（AI 之前），每只怪都调：被操控的怪替玩家做这一帧的决定，返回 true；
+// 别的大型怪物把 AI 目标改成被操控的怪（设置里开着时），返回 false
 bool OnThink(std::uintptr_t mon);
 // LaunchAction 钩子里调：ours = 插件自己发起的
 // fromAi = AI 发起的（AI 放行开着时，只放行转阶段 / 劫火）。返回 true = 拦下不执行
