@@ -19,7 +19,7 @@
 
 ## 重要提示
 
-- 房主和其他玩家都可以夺舍怪物（每人一只）；要操控的人和怪物 AI 所在的那台（一般是房主）需要装模组，只当猎人的无需下载
+- 房主和其他玩家都可以夺舍怪物（每人一只）；要操控的人和房主需要装模组，只当猎人的无需下载
 - 请在私密房间与朋友游玩此模组，切勿使用本模组控制怪物与陌生玩家进行战斗，因此发生的所有冲突本人概不负责
 
 ## 安装（玩家）
@@ -70,7 +70,6 @@ py -3 tools/make_zip.py    # 打发布包（狩技盒子能直接装，含 Quest
 
 - 地址和结构：SharpPluginLoader 的 AddressRecords、mhw-rng-fatalis、MHWI-FatalisOverlay、LuaEngine，以及运行时内存里的核对
 - 猎人受击的位置：LuaEngine 的无敌功能
-- 取消后摇：网友做的「MHWI咒灵操术-金狮子版」
 - 金狮子、煌黑龙、冰呪龙的招式名：[TheLostRiver/mhwi-ai](https://github.com/TheLostRiver/mhwi-ai) 招式表里的社区俗称
 - 冰呪龙的动作编号：[AsteriskAmpersand/Leviathon](https://github.com/AsteriskAmpersand/Leviathon) 的 ActionDumps
 - 界面：[Dear ImGui](https://github.com/ocornut/imgui)（MIT，`third_party/imgui`）
@@ -79,4 +78,4 @@ py -3 tools/make_zip.py    # 打发布包（狩技盒子能直接装，含 Quest
 
 [MIT](LICENSE)。欢迎二次开发或拓展到更多怪物，只要标明原作者即可。
 
-拓展到新怪物、新任务的步骤见 [ADD_MONSTER.md](ADD_MONSTER.md)，欢迎提交 PR。
+拓展到新怪物、新任务的步骤见 [ADD_MONSTER.md](ADD_MONSTER.md)，欢迎提交 PR，以防止多方重复开发浪费时间和算力。
