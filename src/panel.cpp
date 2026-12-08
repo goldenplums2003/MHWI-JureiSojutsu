@@ -152,7 +152,8 @@ void Draw(float w, float h)
     const float otherBottom = cfg->monsterHpBar ? DrawOtherHp(*cfg, w, S) : 0;
     if (!control::PanelVisible()) return;
     const int stance = control::Stance();
-    static const char* const kStanceName[4] = {"两足", "四足", "飞行", "高台"};
+    if (stance < 0 || stance >= kTables) return;
+    static const char* const kStanceName[kTables] = {"两足", "四足", "飞行", "高台", "金狮子", "地面", "飞行", "地面", "飞行"};
 
     const int phase = control::Phase();
     std::vector<const Binding*> list;
@@ -173,7 +174,8 @@ void Draw(float w, float h)
         nameW = std::max(nameW, g_reg->CalcTextSizeA(body, FLT_MAX, 0, n.c_str()).x);
         rows.emplace_back(k, n);
     }
-    const std::string head = std::string(kStanceName[stance]) + "  P" + std::to_string(phase) +
+    const std::string head = std::string(kStanceName[stance]) +
+                             (KindOfTable(stance) == kKindFatalis ? "  P" + std::to_string(phase) : std::string()) +
                              (control::Enraged() ? "  \xE6\x80\x92" : "");   // 怒
     const float titleW = g_bold->CalcTextSizeA(title, FLT_MAX, 0, head.c_str()).x;
     const float panelW = std::max(titleW, keyW + gap + nameW) + pad * 2;

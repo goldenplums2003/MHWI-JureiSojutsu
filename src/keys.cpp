@@ -200,6 +200,12 @@ bool Held(int vk)
     return vk > 0 && vk < 256 && g_held.test(vk);
 }
 
+std::bitset<256> HeldAll()
+{
+    std::lock_guard<std::mutex> lk(g_mx);
+    return g_held;
+}
+
 std::bitset<256> TakePressed()
 {
     std::lock_guard<std::mutex> lk(g_mx);

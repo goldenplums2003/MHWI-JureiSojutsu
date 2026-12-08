@@ -61,6 +61,50 @@ int main()
     CHECK(sumA == sumB, "两种读法结果一致");
     CHECK(msB * 5 < msA, "扫一遍：逐个查 %.3f ms，Reader %.3f ms", msA, msB);
 
+    // 场地灯光：假的 sLightLinker + rLightLinker（12-06 游戏里实测 st417：槽 0、条目数 6，煌黑龙转冰切到第 8 套）
+    {
+        auto* mem = static_cast<std::uint8_t*>(::VirtualAlloc(nullptr, 0x2000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+        const std::uintptr_t linker = reinterpret_cast<std::uintptr_t>(mem);
+        const std::uintptr_t res = linker + 0x1000;
+        auto put32 = [](std::uintptr_t at, std::uint32_t x) { std::memcpy(reinterpret_cast<void*>(at), &x, 4); };
+        auto putP = [](std::uintptr_t at, std::uintptr_t x) { std::memcpy(reinterpret_cast<void*>(at), &x, 8); };
+        put32(res + game::kLightLinkCount, 6);
+        put32(linker + game::kLightSlot, 0);
+        putP(linker + game::kLightLinks, res);
+        game::Reader lr;
+        const long long n = game::LightSetCount(lr, linker);
+        CHECK(n == 6, "灯光：槽 0 读到 6 套（%lld）", n);
+        CHECK(!game::LightSetMissing(3, n) && !game::LightSetMissing(0, n) && !game::LightSetMissing(5, n), "灯光：火属性的 3 / 0 和最后一套 5 照常切");
+        CHECK(game::LightSetMissing(8, n) && game::LightSetMissing(10, n) && game::LightSetMissing(7, n) &&
+                  game::LightSetMissing(9, n) && game::LightSetMissing(6, n),
+              "灯光：冰 8 / 10、龙 7 / 9、刚好越界的 6 不切");
+        // 换到槽 2（虚黑城 11 套），冰、龙都在
+        put32(linker + game::kLightSlot, 2);
+        putP(linker + game::kLightLinks + 2 * game::kLightLinkStride, res + 0x100);
+        put32(res + 0x100 + game::kLightLinkCount, 11);
+        game::Reader lr2;
+        const long long n2 = game::LightSetCount(lr2, linker);
+        CHECK(n2 == 11 && !game::LightSetMissing(8, n2) && !game::LightSetMissing(10, n2) && game::LightSetMissing(11, n2),
+              "灯光：11 套的场地冰、龙照常切（%lld）", n2);
+        // 读不准的一律放行
+        putP(linker + game::kLightLinks + 2 * game::kLightLinkStride, 0);
+        game::Reader lr3;
+        CHECK(game::LightSetCount(lr3, linker) == -1 && !game::LightSetMissing(8, -1), "灯光：文件没加载时放行");
+        put32(linker + game::kLightSlot, 5);
+        game::Reader lr4;
+        CHECK(game::LightSetCount(lr4, linker) == -1, "灯光：槽号越界时放行");
+        put32(linker + game::kLightSlot, 0xFFFFFFFFu);
+        game::Reader lr5;
+        CHECK(game::LightSetCount(lr5, linker) == -1, "灯光：槽号为负时放行");
+        putP(linker + game::kLightLinks + 2 * game::kLightLinkStride, a + 0x2000 - game::kLightLinkCount);   // 指向禁止访问页
+        put32(linker + game::kLightSlot, 2);
+        game::Reader lr6;
+        CHECK(game::LightSetCount(lr6, linker) == -1, "灯光：文件指针读不了时放行");
+        game::Reader lr7;
+        CHECK(game::LightSetCount(lr7, 0) == -1, "灯光：管理器为空时放行");
+        ::VirtualFree(mem, 0, MEM_RELEASE);
+    }
+
     std::printf(g_fail ? "%d 项失败\n" : "全部通过（0 项失败）\n", g_fail);
     return g_fail ? 1 : 0;
 }

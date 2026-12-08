@@ -29,7 +29,7 @@
 
 namespace {
 
-constexpr const char* kVersion = "1.0.0";
+constexpr const char* kVersion = "1.0.1";
 
 // ---------------------------------------------------------------------------
 //  日志
@@ -66,9 +66,19 @@ void OpenLog(HMODULE self)
 // ---------------------------------------------------------------------------
 //  自制任务
 // ---------------------------------------------------------------------------
+// 列表资源析构时（退出游戏、回到据点重新读列表）会对每一项调虚表第 0 项（带 delete 标志的析构）。
+// 自制任务的项是本插件里的静态对象，不能让游戏释放：虚表的每一项都指向什么都不做的函数。
+// 以前虚表是空指针，析构时跳到 0 地址，游戏崩在 0x14047890A
+void* NoopVirtual(void* self, int) { return self; }
+struct NoopVtable {
+    void* slot[32];
+    NoopVtable() { for (void*& p : slot) p = reinterpret_cast<void*>(&NoopVirtual); }
+};
+NoopVtable g_noopVtable;
+
 // questNoList 里存的是这个对象的地址，游戏从 +8 读任务编号。布局照 QuestLoader。
 struct NoListEntry {
-    void* vtable = nullptr;
+    void* vtable = g_noopVtable.slot;
     long long questId = 0;
     char stuff[0x50] = {};
 };

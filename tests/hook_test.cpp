@@ -70,6 +70,29 @@ int main()
         CHECK(n == s.want && d.size() == n, "%s 开头搬 %zu 字节（应为 %zu）", s.name, n, s.want);
     }
 
+    // 别的模组用 jmp [rip+0] + 8 字节地址（14 字节绝对跳转）先挂过的开头：接着走它的钩子
+    {
+        std::uint8_t* g = fn + 0x500;
+        std::uint8_t* other = fn + 0x580;   // 别人的钩子：mov eax,77 ; ret
+        const std::uint8_t ob[] = {0xB8, 77, 0, 0, 0, 0xC3};
+        std::memcpy(other, ob, sizeof(ob));
+        const std::uint8_t jb[] = {0xFF, 0x25, 0, 0, 0, 0};
+        std::memcpy(g, jb, sizeof(jb));
+        const std::uint64_t to = reinterpret_cast<std::uint64_t>(other);
+        std::memcpy(g + 6, &to, 8);
+        std::vector<std::uint8_t> d;
+        const std::size_t n = hook::CopyPrologue(lo + 0x500, 5, d);
+        CHECK(n == 6, "开头是别人的 jmp [rip+0]：搬 6 字节（%zu）", n);
+        g_skip = false;
+        g_seenRcx = 0;
+        CHECK(n && hook::InstallEntryHook(lo + 0x500, n, Handler, d.data(), d.size()), "挂在别人的绝对跳转上");
+        using H = std::uint64_t (*)(std::uint64_t);
+        const std::uint64_t r = reinterpret_cast<H>(g)(5);
+        CHECK(r == 77 && g_seenRcx == 5, "先走自己的判断，再走别人的钩子（%llu）", (unsigned long long)r);
+        const std::string desc = hook::Describe(lo + 0x500);
+        CHECK(desc.find("E9") != std::string::npos && desc.find("跳到") != std::string::npos, "失败日志能写出开头字节和跳转目标");
+    }
+
     // InstallDetour：开头带 RIP 相对 lea 的函数（游戏里自由任务计数那个就是这样）
     //   xor eax,eax ; lea rcx,[rip+data] ; mov eax,[rcx] ; ret      data = 1234
     {

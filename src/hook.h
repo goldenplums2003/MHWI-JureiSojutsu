@@ -79,7 +79,7 @@ bool InstallBranchHook(std::uintptr_t site, std::size_t len, SkipHandler h,
 
 // 函数开头的挂钩：读 site 处的前几条指令，凑够 >= need 字节的整条指令，返回长度；
 // displaced 里放「搬走后照样能跑」的版本。认不出的指令、带 RIP 相对寻址的、跳转/返回都不搬，返回 0。
-// 开头已经是一条 jmp rel32（别的模组先挂了）：搬成绝对跳转，接着走它的钩子。
+// 开头已经是别的模组的跳转（jmp rel32，或 jmp [rip+x] 那种 14 字节的绝对跳转）：搬成绝对跳转，接着走它的钩子。
 std::size_t CopyPrologue(std::uintptr_t site, std::size_t need, std::vector<std::uint8_t>& displaced);
 // 单条指令的长度（只认函数开头常见的那些；认不出返回 0，rip 相对寻址时 *ripRel = true）
 std::size_t InsnLength(const std::uint8_t* p, bool* ripRel = nullptr, bool* branch = nullptr);
@@ -88,6 +88,9 @@ std::size_t InsnLength(const std::uint8_t* p, bool* ripRel = nullptr, bool* bran
 // 开头里的 RIP 相对寻址按新位置改写位移（arena 太远改不了就失败）；开头已经是别人的 jmp rel32 也接得上。
 // *orig 在改 site 之前设好。不挂起别的线程：在 DllMain 里、游戏还没跑这些函数时用。
 bool InstallDetour(std::uintptr_t site, const void* detour, void** orig);
+
+// 挂钩失败时写日志用：site 开头 16 字节；开头是跳转的话，跳到哪个模块
+std::string Describe(std::uintptr_t site);
 
 // 「call 闸门」：site 是一条 5 字节 call rel32。*flag == skipWhen 时跳过这次调用
 // （setOnSkip >= 0 时顺手把 *flag 改成它），否则照常调用原目标。

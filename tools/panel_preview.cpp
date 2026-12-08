@@ -121,16 +121,35 @@ int wmain(int argc, wchar_t** argv)
         {0, 0, L"preview_moves_l2.png", ""},
         {0, 2, L"preview_moves_fly.png", ""},
         {0, 3, L"preview_moves_high.png", ""},
+        {0, 0, L"preview_moves_rajang.png", ""},
+        {0, 0, L"preview_moves_rajang_end.png", "", 99999},
+        {0, 0, L"preview_moves_alatreon.png", ""},
+        {0, 1, L"preview_moves_alatreon_fly.png", ""},
+        {0, 0, L"preview_moves_velkhana.png", ""},
+        {0, 0, L"preview_moves_velkhana_end.png", "", 99999},
+        {0, 1, L"preview_moves_velkhana_fly.png", ""},
         {1, 0, L"preview_ai.png", ""},
+        {1, 0, L"preview_ai_rajang.png", ""},
+        {1, 0, L"preview_ai_alatreon.png", ""},
+        {1, 0, L"preview_ai_velkhana.png", ""},
         {2, 0, L"preview_camera.png", ""},
+        {2, 0, L"preview_camera_rajang.png", ""},
+        {2, 0, L"preview_camera_alatreon.png", ""},
+        {2, 0, L"preview_camera_velkhana.png", ""},
         {3, 0, L"preview_settings.png", "咒灵操术：开始操控（Share 显示 / 隐藏出招表）"},
-        {3, 0, L"preview_ime.png", ""},
+        {3, 0, L"preview_ime.png", "", 99999},
         {3, 0, L"preview_settings_more.png", "", 600},
         {3, 0, L"preview_settings_end.png", "", 99999},
+        {3, 0, L"preview_settings_alatreon.png", ""},
     };
     bool first = true;
     for (const Shot& s : shots) {
         m.status = s.status;
+        const std::wstring sn = s.name;
+        cfg.control = sn.find(L"rajang") != std::wstring::npos     ? kKindRajang
+                      : sn.find(L"alatreon") != std::wstring::npos ? kKindAlatreon
+                      : sn.find(L"velkhana") != std::wstring::npos ? kKindVelkhana
+                                                                   : kKindFatalis;
         const bool ime = std::wstring(s.name) == L"preview_ime.png";
         m.imeComp = ime ? "hei'long" : "";
         m.imeCands = ime ? std::vector<std::string>{"\xE9\xBB\x91\xE9\xBE\x99", "\xE9\xBB\x91", "\xE5\x98\xBF",
@@ -149,9 +168,9 @@ int wmain(int argc, wchar_t** argv)
             ImGui::SetNavCursorVisible(true);
             FakeScene(ImGui::GetBackgroundDrawList(), (float)W, (float)H);
             ui::Draw(m, (float)W, (float)H);
-            if (s.scroll > 0)   // 设置页很长：把内容区往下滚，下一帧生效
-                for (ImGuiWindow* win : GImGui->Windows)
-                    if (std::string(win->Name).find("##content") != std::string::npos) ImGui::SetScrollY(win, s.scroll);
+            // 内容区滚到这张要的位置（下一帧生效）；没写的回到顶上，不沿用上一张的滚动
+            for (ImGuiWindow* win : GImGui->Windows)
+                if (std::string(win->Name).find("##content") != std::string::npos) ImGui::SetScrollY(win, s.scroll);
             ImGui::Render();
             const float clear[4] = {0, 0, 0, 1};
             ctx->OMSetRenderTargets(1, &rtv, nullptr);

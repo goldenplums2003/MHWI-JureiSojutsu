@@ -404,17 +404,50 @@ std::size_t InsnLength(const std::uint8_t* p, bool* ripRel, bool* branch)
     return 0;
 }
 
+namespace {
+bool CanRead(std::uintptr_t a, std::size_t n)
+{
+    MEMORY_BASIC_INFORMATION mi{};
+    if (!::VirtualQuery(reinterpret_cast<const void*>(a), &mi, sizeof(mi)) || mi.State != MEM_COMMIT) return false;
+    if (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) return false;
+    return a + n <= reinterpret_cast<std::uintptr_t>(mi.BaseAddress) + mi.RegionSize;
+}
+
+// 开头是别的模组写的跳转：jmp rel32（5 字节），或 jmp [rip+x]（6 字节，后面常跟 8 字节目标地址）。
+// 是的话给出跳到哪、这条跳转占几个字节
+bool ForeignJump(std::uintptr_t site, std::uintptr_t* target, std::size_t* len)
+{
+    const std::uint8_t* p = reinterpret_cast<const std::uint8_t*>(site);
+    std::int32_t rel = 0;
+    if (p[0] == 0xE9) {
+        std::memcpy(&rel, p + 1, 4);
+        *target = site + 5 + (std::intptr_t)rel;
+        *len = 5;
+        return true;
+    }
+    if (p[0] == 0xFF && p[1] == 0x25) {
+        std::memcpy(&rel, p + 2, 4);
+        const std::uintptr_t slot = site + 6 + (std::intptr_t)rel;
+        if (!CanRead(slot, 8)) return false;
+        std::memcpy(target, reinterpret_cast<const void*>(slot), 8);
+        *len = 6;
+        return *target != 0;
+    }
+    return false;
+}
+} // namespace
+
 std::size_t CopyPrologue(std::uintptr_t site, std::size_t need, std::vector<std::uint8_t>& displaced)
 {
     displaced.clear();
     const std::uint8_t* p = reinterpret_cast<const std::uint8_t*>(site);
-    if (p[0] == 0xE9) {   // 已经被别人挂了：接着跳到它的钩子
-        std::int32_t rel = 0;
-        std::memcpy(&rel, p + 1, 4);
+    std::uintptr_t to = 0;
+    std::size_t jl = 0;
+    if (ForeignJump(site, &to, &jl)) {   // 已经被别人挂了：接着跳到它的钩子
         Emitter e(16);
-        e.jmpAbs(site + 5 + (std::intptr_t)rel);
+        e.jmpAbs(to);
         displaced = e.bytes();
-        return 5;
+        return jl;
     }
     std::size_t n = 0;
     while (n < need) {
@@ -451,11 +484,9 @@ bool InstallDetour(std::uintptr_t site, const void* detour, void** orig)
     std::vector<Fix> fixes;
     Emitter t(64);
     std::size_t n = 0;
-    if (p[0] == 0xE9) {   // 已经被别人挂了：原函数 = 接着走它的钩子
-        std::int32_t rel = 0;
-        std::memcpy(&rel, p + 1, 4);
-        t.jmpAbs(site + 5 + (std::intptr_t)rel);
-        n = 5;
+    std::uintptr_t prev = 0;
+    if (ForeignJump(site, &prev, &n)) {   // 已经被别人挂了：原函数 = 接着走它的钩子
+        t.jmpAbs(prev);
     } else {
         while (n < 5) {
             bool rip = false, br = false;
@@ -726,6 +757,36 @@ void* ChainHookFor(void* api)
     for (const auto& p : g_chain)
         if (p.first == api) return p.second;
     return nullptr;
+}
+
+std::string Describe(std::uintptr_t site)
+{
+    if (!CanRead(site, 16)) return "开头读不了";
+    const std::uint8_t* p = reinterpret_cast<const std::uint8_t*>(site);
+    std::string out = "开头字节";
+    char buf[8];
+    for (int i = 0; i < 16; ++i) {
+        std::snprintf(buf, sizeof(buf), " %02X", p[i]);
+        out += buf;
+    }
+    std::uintptr_t to = 0;
+    std::size_t jl = 0;
+    if (ForeignJump(site, &to, &jl)) {
+        HMODULE h = nullptr;
+        wchar_t path[MAX_PATH] = {};
+        char name[MAX_PATH * 3] = {};
+        if (::GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                 reinterpret_cast<LPCWSTR>(to), &h) && ::GetModuleFileNameW(h, path, MAX_PATH)) {
+            const wchar_t* base = std::wcsrchr(path, L'\\');
+            ::WideCharToMultiByte(CP_UTF8, 0, base ? base + 1 : path, -1, name, sizeof(name), nullptr, nullptr);
+            out +=std::string("，跳到 ") + name;
+        } else {
+            char a[32];
+            std::snprintf(a, sizeof(a), "%p", reinterpret_cast<void*>(to));
+            out += std::string("，跳到 ") + a + "（不属于任何模块）";
+        }
+    }
+    return out;
 }
 
 } // namespace hook

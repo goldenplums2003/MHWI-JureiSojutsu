@@ -33,6 +33,10 @@ std::atomic<bool> g_block{false};   // 设置面板开着：游戏什么都读�
 std::atomic<ULONGLONG> g_beat{0};   // 黑龙最近一次更新（GetTickCount64）
 std::atomic<unsigned> g_toggleCombo{0};
 std::atomic<bool> g_toggleHit{false};
+// 单按 R3（按下到松开之间没碰别的键）：开关自动瞄准。L3+R3、Share+R3、L1+R3 这些组合不算
+std::atomic<bool> g_aimHit{false};
+ULONGLONG g_r3At = 0;
+bool g_r3Dirty = false;
 std::atomic<unsigned> g_panelCombo{0};
 std::atomic<bool> g_panelHit{false};
 
@@ -73,6 +77,15 @@ void Record(DWORD i, const XINPUT_STATE& s)
     if (tc && (held & tc) == tc && (g_prevHeld & tc) != tc) g_toggleHit = true;
     const unsigned pc = g_panelCombo.load();
     if (pc && (held & pc) == pc && (g_prevHeld & pc) != pc) g_panelHit = true;
+    const unsigned r3 = XINPUT_GAMEPAD_RIGHT_THUMB;
+    if ((held & r3) && !(g_prevHeld & r3)) {
+        g_r3At = ::GetTickCount64();
+        g_r3Dirty = (held & ~r3) != 0;
+    } else if (held & r3) {
+        if (held & ~r3) g_r3Dirty = true;
+    } else if ((g_prevHeld & r3) && !g_r3Dirty && ::GetTickCount64() - g_r3At < 500) {
+        g_aimHit = true;
+    }
     g_pressed |= held & ~g_prevHeld;
     g_prevHeld = held;
 }
@@ -249,6 +262,7 @@ void Beat() { g_beat = ::GetTickCount64(); }
 bool Live() { return BeatFresh(); }
 void SetToggleCombo(unsigned combo) { g_toggleCombo = combo; }
 bool TakeToggle() { return g_toggleHit.exchange(false); }
+bool TakeAim() { return g_aimHit.exchange(false); }
 void SetPanelCombo(unsigned combo) { g_panelCombo = combo; }
 bool TakePanel() { return g_panelHit.exchange(false); }
 

@@ -38,6 +38,8 @@ bool Live();                    // 1 秒内调过 Beat
 // 开关组合键：读手柄时就记下按下的那一刻，由主循环（主循环不走时由后台线程）取走
 void SetToggleCombo(unsigned combo);
 bool TakeToggle();
+// 单按 R3（没和别的键一起按，0.5 秒内松开）：开关自动瞄准
+bool TakeAim();
 // 打开设置面板的组合键，同上
 void SetPanelCombo(unsigned combo);
 bool TakePanel();

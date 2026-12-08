@@ -34,7 +34,7 @@ u64 EnvU64(const char* k) { const char* v = std::getenv(k); return v ? std::strt
 
 void Rx()
 {
-    char buf[4096];
+    static char buf[65536];
     for (;;) {
         const int n = recv(g_sock, buf, sizeof(buf), 0);
         if (n < 12) { if (n == SOCKET_ERROR) return; continue; }
@@ -61,6 +61,8 @@ void Init()
     a.sin_port = htons((u_short)g_port);
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     bind(g_sock, (sockaddr*)&a, sizeof(a));
+    int rcv = 1 << 22;
+    setsockopt(g_sock, SOL_SOCKET, SO_RCVBUF, (const char*)&rcv, sizeof(rcv));
     std::thread(Rx).detach();
 }
 
@@ -100,10 +102,28 @@ API void FakeRunCallbacks()
 }
 
 API int SteamAPI_GetHSteamUser() { return 1; }
+#ifndef FAKE_OLD_SDK
 API void* SteamAPI_SteamNetworking_v006() { return &g_dummy[0]; }
 API void* SteamAPI_SteamMatchmaking_v009() { return &g_dummy[1]; }
 API void* SteamAPI_SteamUser_v020() { return &g_dummy[2]; }
 API void* SteamAPI_SteamFriends_v017() { return &g_dummy[3]; }
+#endif
+// 旧版 SDK（怪猎带的 steam_api64.dll）：SteamClient() + 按版本号取接口。FAKE_OLD_SDK 编出来的只有这一套
+int g_client;
+API void* SteamClient() { return &g_client; }
+API int SteamAPI_GetHSteamPipe() { return 1; }
+static void* OldIf(void* c, int user, int pipe, const char* ver, const char* want, int i)
+{
+    if (c != &g_client || user != 1 || pipe != 1 || std::strcmp(ver, want) != 0) {
+        std::printf("fake: 取接口参数不对（%s）\n", ver);
+        return nullptr;
+    }
+    return &g_dummy[i];
+}
+API void* SteamAPI_ISteamClient_GetISteamNetworking(void* c, int u, int p, const char* v) { return OldIf(c, u, p, v, "SteamNetworking006", 0); }
+API void* SteamAPI_ISteamClient_GetISteamMatchmaking(void* c, int u, int p, const char* v) { return OldIf(c, u, p, v, "SteamMatchMaking009", 1); }
+API void* SteamAPI_ISteamClient_GetISteamUser(void* c, int u, int p, const char* v) { return OldIf(c, u, p, v, "SteamUser021", 2); }
+API void* SteamAPI_ISteamClient_GetISteamFriends(void* c, int u, int p, const char* v) { return OldIf(c, u, p, v, "SteamFriends017", 3); }
 API void SteamAPI_RegisterCallback(void* cb, int id)
 {
     std::lock_guard<std::mutex> lk(g_mx);

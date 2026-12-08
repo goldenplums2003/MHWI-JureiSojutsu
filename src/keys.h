@@ -30,6 +30,7 @@ std::vector<int> HeldNow(bool hotkeys);             // 现在按着的（hotkeys
 // 操控用：每次决定前调一次 Poll，记下按着的和新按下的
 void Poll();
 bool Held(int vk);
+std::bitset<256> HeldAll();                         // 现在按着的全部（Poll 时记下的）
 std::bitset<256> TakePressed();
 bool AnyMoveKey();                                  // WASD 按着
 

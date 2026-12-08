@@ -50,7 +50,7 @@ bool g_sideFocusedLast = false;
 ImGuiID g_sideCurId = 0;
 float g_animHc = 0;
 bool g_popupLastFrame = false;
-char g_msgBuf[128] = {};    // 全队消息的输入框
+char g_msgBuf[kKinds][128] = {};   // 全队消息的输入框，每只怪一个
 bool g_msgSynced = false;
 bool g_focusMsg = false;    // 预览用：下一帧开始在输入框里打字
 
@@ -224,7 +224,9 @@ bool ToggleRow(const char* id, const char* label, bool* v, bool dim = false)
 }
 
 // 滑条行：左边文字，右边滑条（手柄选中后左右调）
-bool SliderRow(const char* id, const char* label, float* v, float lo, float hi, bool focus = false, const char* fmt = "%.0f")
+// decimals：滑条按几位小数取值（显示的写法 fmt 可以和它不同，比如拉满时显示「不限」）
+bool SliderRow(const char* id, const char* label, float* v, float lo, float hi, bool focus = false, const char* fmt = "%.0f",
+               int decimals = 0)
 {
     const float w = ImGui::GetContentRegionAvail().x;
     const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -237,7 +239,8 @@ bool SliderRow(const char* id, const char* label, float* v, float lo, float hi, 
     ImGui::PushFont(fReg, szBody);
     // 数值画在滑条左边：画在滑条正中的话，滑块停在中间（0）时会把它盖住
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));
-    const bool changed = ImGui::SliderFloat(id, v, lo, hi, "%.0f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput);
+    const bool changed = ImGui::SliderFloat(id, v, lo, hi, decimals > 0 ? "%.1f" : "%.0f",
+                                            ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput);
     ImGui::PopStyleColor();
     if (focus) FocusDefault();   // 要在滑条刚画完时拿：后面的 Dummy 没有 ID
     ImGui::PopFont();
@@ -444,6 +447,31 @@ void ChipHeader(const char* left, const char* right)
     ImGui::Dummy(ImVec2(0, szSmall * 1.3f));
 }
 
+// 行首的名字。放不下（比如「抓墙横扫激光（左，空气墙也是墙）」）就折成两行：先试在「（」前断开，不行按字断
+void RowLabel(ImDrawList* dl, ImVec2 p, float rowH, float avail, const char* label)
+{
+    auto fits = [&](const std::string& t) { return TextSize(fReg, szBody, t.c_str()).x <= avail; };
+    const std::string s = label;
+    if (fits(s)) {
+        dl->AddText(fReg, szBody, ImVec2(p.x, p.y + (rowH - szBody) * 0.5f), kText, label);
+        return;
+    }
+    std::size_t cut = s.find("\xEF\xBC\x88");   // （
+    if (cut == std::string::npos || cut == 0 || !fits(s.substr(0, cut)) || !fits(s.substr(cut))) {
+        cut = 0;
+        for (std::size_t i = 0; i < s.size();) {
+            const unsigned char ch = static_cast<unsigned char>(s[i]);
+            const std::size_t n = ch < 0x80 ? 1 : ch < 0xE0 ? 2 : ch < 0xF0 ? 3 : 4;
+            if (!fits(s.substr(0, i + n))) break;
+            i += n;
+            cut = i;
+        }
+    }
+    const float lh = szBody * 1.1f, top = p.y + (rowH - lh - szBody) * 0.5f;
+    dl->AddText(fReg, szBody, ImVec2(p.x, top), kText, s.substr(0, cut).c_str());
+    dl->AddText(fReg, szBody, ImVec2(p.x, top + lh), kText, s.substr(cut).c_str());
+}
+
 void ChipRow(Model& m, const std::string& id, const char* label, CapKind padKind, const std::string& padText, CapKind keyKind,
              const std::string& keyText, const std::function<void(Model&, unsigned, const std::vector<int>&)>& applyPad,
              const std::function<void(Model&, unsigned, const std::vector<int>&)>& applyKey, bool clearable, bool focusFirst)
@@ -451,8 +479,8 @@ void ChipRow(Model& m, const std::string& id, const char* label, CapKind padKind
     const float w = ImGui::GetContentRegionAvail().x;
     const float rowH = 46 * S, h = 36 * S;
     const ImVec2 p = ImGui::GetCursorScreenPos();
-    ImGui::GetWindowDrawList()->AddText(fReg, szBody, ImVec2(p.x + 14 * S, p.y + (rowH - szBody) * 0.5f), kText, label);
     const RowCols c = Cols(w);
+    RowLabel(ImGui::GetWindowDrawList(), ImVec2(p.x + 14 * S, p.y), rowH, c.x0 - 22 * S, label);
     ImGui::PushID(id.c_str());
     ImGui::SetCursorScreenPos(ImVec2(p.x + c.x0, p.y + (rowH - h) * 0.5f));
     Chip(m, id + "/p", padKind, padText, c.cw, h, applyPad, clearable);
@@ -504,15 +532,28 @@ std::vector<MoveGroup> Groups(const Config& c, int stance)
     return out;
 }
 
+// 操控哪只：招式、AI、镜头、声音的设置跟着它换
+const char* const kKindNames[kKinds] = {"黑龙", "金狮子", "煌黑龙", "冰呪龙"};
+void KindRow(Model& m, bool focus, const char* label = "操控")
+{
+    if (SegRow("kind", label, &m.cfg->control, kKinds, kKindNames, focus)) m.reqSave = true;
+}
+
 void PageMoves(Model& m)
 {
     Config& c = *m.cfg;
     PageHeader("招式");
-    static const char* const kStances[] = {"两足", "四足", "飞行", "高台"};
-    SegRow("st", "姿态", &g_stance, kTables, kStances, true);
+    KindRow(m, true);
+    const int first = FirstTable(c.control), count = TableCount(c.control);
+    if (count > 1) {
+        static const char* const kFatalisStances[] = {"两足", "四足", "飞行", "高台"};
+        static const char* const kFlyerStances[] = {"地面", "飞行"};
+        if (g_stance < 0 || g_stance >= count) g_stance = 0;
+        SegRow("st", "姿态", &g_stance, count, c.control == kKindFatalis ? kFatalisStances : kFlyerStances, false);
+    }
     ImGui::Dummy(ImVec2(0, 4 * S));
     ChipHeader("手柄", "键鼠");
-    const int st = g_stance;
+    const int st = count > 1 ? first + g_stance : first;
     for (const MoveGroup& g : Groups(c, st)) {
         const Binding& first = c.keys[st][g.idx[0]];
         const std::string label = g.label;
@@ -540,11 +581,20 @@ struct AiGroup {
     const char* label;
     int lo, hi;
 };
-const AiGroup kAiFixed[] = {
+const AiGroup kAiFatalis[] = {
     {"进怒吼叫", 4, 6}, {"被动下压", 74, 74}, {"转阶段", 157, 179}, {"劫火", 180, 197}, {"硬直、倒地、骑乘", 217, 305},
 };
+const AiGroup kAiRajang[] = {
+    {"抓取落空", 103, 104}, {"硬直、倒地、陷阱", 142, 204}, {"死亡", 205, 211}, {"骑乘", 212, 221}, {"红手解除", 347, 347},
+};
+const AiGroup kAiAlatreon[] = {
+    {"受击、倒地、骑乘、死亡", 53, 107}, {"龙魂释放", 133, 136}, {"终结审判", 181, 182},
+};
+const AiGroup kAiVelkhana[] = {
+    {"冰甲强化", 133, 134}, {"冰甲全开", 135, 137}, {"受击、倒地、骑乘", 141, 202}, {"死亡", 207, 209},
+};
 
-bool AllAllowed(const Config& c, const std::vector<int>& ids)
+bool AllAllowed(const MonCfg& c, const std::vector<int>& ids)
 {
     for (int id : ids)
         if (!AiAllowed(c, id)) return false;
@@ -553,9 +603,9 @@ bool AllAllowed(const Config& c, const std::vector<int>& ids)
 
 void AiRow(Model& m, const std::string& id, const char* label, const std::vector<int>& ids, bool dim, bool focus)
 {
-    bool on = AllAllowed(*m.cfg, ids);
+    bool on = AllAllowed(m.cfg->Mon(), ids);
     if (ToggleRow(id.c_str(), label, &on, dim)) {
-        SetAiAllowed(*m.cfg, ids, on);
+        SetAiAllowed(m.cfg->Mon(), ids, on);
         m.reqSave = true;
     }
     if (focus) FocusDefault();
@@ -565,19 +615,26 @@ void PageAi(Model& m)
 {
     Config& c = *m.cfg;
     PageHeader("AI 放行");
-    if (ToggleRow("##aion", "开启", &c.aiFilter)) m.reqSave = true;
-    FocusDefault();
-    const bool dim = !c.aiFilter;
+    KindRow(m, true);
+    MonCfg& mc = c.Mon();
+    if (ToggleRow("##aion", "开启", &mc.aiFilter)) m.reqSave = true;
+    const bool dim = !mc.aiFilter;
     Section("固定");
     std::vector<int> fixed;
-    for (const AiGroup& g : kAiFixed) {
+    const AiGroup* fixedList = kAiFatalis;
+    int fixedCount = (int)(sizeof(kAiFatalis) / sizeof(kAiFatalis[0]));
+    if (c.control == kKindRajang) { fixedList = kAiRajang; fixedCount = (int)(sizeof(kAiRajang) / sizeof(kAiRajang[0])); }
+    if (c.control == kKindAlatreon) { fixedList = kAiAlatreon; fixedCount = (int)(sizeof(kAiAlatreon) / sizeof(kAiAlatreon[0])); }
+    if (c.control == kKindVelkhana) { fixedList = kAiVelkhana; fixedCount = (int)(sizeof(kAiVelkhana) / sizeof(kAiVelkhana[0])); }
+    for (int k = 0; k < fixedCount; ++k) {
+        const AiGroup& g = fixedList[k];
         std::vector<int> ids;
         for (int i = g.lo; i <= g.hi; ++i) ids.push_back(i);
         fixed.insert(fixed.end(), ids.begin(), ids.end());
         AiRow(m, std::string("##ai") + g.label, g.label, ids, dim, false);
     }
-    static const char* const kStances[] = {"两足", "四足", "飞行", "高台"};
-    for (int st = 0; st < kTables; ++st) {
+    static const char* const kStances[kTables] = {"两足", "四足", "飞行", "高台", "招式", "地面", "飞行", "地面", "飞行"};
+    for (int st = FirstTable(c.control); st < FirstTable(c.control) + TableCount(c.control); ++st) {
         bool header = false;
         for (const MoveGroup& g : Groups(c, st)) {
             std::vector<int> ids;
@@ -598,20 +655,22 @@ void PageAi(Model& m)
 // ---------------------------------------------------------------------------
 void PageCamera(Model& m)
 {
-    Config& c = *m.cfg;
     PageHeader("镜头");
+    KindRow(m, true);
+    MonCfg& c = m.cfg->Mon();
     bool ch = false;
-    ch |= SliderRow("##h", "高度", &c.camHeight, 0, 4000, true);
+    ch |= SliderRow("##h", "高度", &c.camHeight, 0, 4000);
     ch |= SliderRow("##f", "前后", &c.camForward, -3000, 3000);
-    ch |= SliderRow("##bf", "头侧距离", &c.bodyFront, 300, 8000);
-    ch |= SliderRow("##bb", "尾侧距离", &c.bodyBack, 300, 8000);
-    ch |= SliderRow("##bw", "两侧距离", &c.bodyWidth, 300, 8000);
+    ch |= SliderRow("##bf", "头侧距离", &c.bodyFront, 100, 8000);
+    ch |= SliderRow("##bb", "尾侧距离", &c.bodyBack, 100, 8000);
+    ch |= SliderRow("##bw", "两侧距离", &c.bodyWidth, 100, 8000);
     ch |= SliderRow("##mg", "离身体", &c.camMargin, 0, 4000);
     ch |= SliderRow("##sh", "左右偏移", &c.camShoulder, -3000, 3000);
+    ch |= SliderRow("##pt", "俯仰跟随", &c.camPitch, 0, 100, false, "%.0f%%");
     if (ch) m.reqSave = true;
     ImGui::Dummy(ImVec2(0, 10 * S));
-    if (PillButton("##camreset", "恢复默认", ImGui::GetContentRegionAvail().x, 44 * S, kSecondary)) {
-        const Config& d = DefaultConfig();
+    if (PillButton("##camreset", "恢复默认", ImGui::GetContentRegionAvail().x - 6 * S, 44 * S, kSecondary)) {
+        const MonCfg d = DefaultMon(m.cfg->control);
         c.camHeight = d.camHeight;
         c.camForward = d.camForward;
         c.bodyFront = d.bodyFront;
@@ -619,6 +678,7 @@ void PageCamera(Model& m)
         c.bodyWidth = d.bodyWidth;
         c.camMargin = d.camMargin;
         c.camShoulder = d.camShoulder;
+        c.camPitch = d.camPitch;
         m.reqSave = true;
     }
 }
@@ -670,33 +730,37 @@ void ImeStrip(const Model& m, ImVec2 fieldMin, ImVec2 fieldMax)
     }
 }
 
-void MessageField(Model& m)
+void MessageField(Model& m, int kind)
 {
     Config& c = *m.cfg;
     if (!g_msgSynced) {
-        std::snprintf(g_msgBuf, sizeof(g_msgBuf), "%s", c.partyText.c_str());
+        for (int k = 0; k < kKinds; ++k) std::snprintf(g_msgBuf[k], sizeof(g_msgBuf[k]), "%s", c.mon[k].partyText.c_str());
         g_msgSynced = true;
     }
+    char* buf = g_msgBuf[kind];
     const float w = ImGui::GetContentRegionAvail().x;
     const ImVec2 p = ImGui::GetCursorScreenPos();
-    ImGui::GetWindowDrawList()->AddText(fReg, szBody, ImVec2(p.x + 14 * S, p.y + 4 * S + ImGui::GetStyle().FramePadding.y), kMuted, "内容");
+    ImGui::GetWindowDrawList()->AddText(fReg, szBody, ImVec2(p.x + 14 * S, p.y + 4 * S + ImGui::GetStyle().FramePadding.y), kMuted,
+                                        KindName(kind));
     ImGui::SetCursorScreenPos(ImVec2(p.x + w * 0.22f, p.y + 4 * S));
     ImGui::SetNextItemWidth(w * 0.78f - 6 * S);
     ImGui::PushFont(fReg, szBody);
     // ; 是配置文件的注释符，不收
     auto noComment = [](ImGuiInputTextCallbackData* d) { return d->EventChar == ';' ? 1 : 0; };
     // 游戏的聊天缓冲区 128 字节
-    if (g_focusMsg) { ImGui::SetKeyboardFocusHere(); g_focusMsg = false; }
-    const bool changed = ImGui::InputText("##msg", g_msgBuf, sizeof(g_msgBuf), ImGuiInputTextFlags_CallbackCharFilter, noComment);
+    if (g_focusMsg && kind == c.control) { ImGui::SetKeyboardFocusHere(); g_focusMsg = false; }
+    ImGui::PushID(kind);
+    const bool changed = ImGui::InputText("##msg", buf, sizeof(g_msgBuf[kind]), ImGuiInputTextFlags_CallbackCharFilter, noComment);
+    ImGui::PopID();
     if (ImGui::IsItemActive()) {
         m.wantIme = true;   // 打字时挂上输入法，能打中文
         ImeStrip(m, ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
     }
     ImGui::PopFont();
     if (changed) {
-        std::string t = g_msgBuf;
+        std::string t = buf;
         const std::size_t a = t.find_first_not_of(' '), b = t.find_last_not_of(' ');
-        c.partyText = a == std::string::npos ? std::string() : t.substr(a, b - a + 1);
+        c.mon[kind].partyText = a == std::string::npos ? std::string() : t.substr(a, b - a + 1);
         m.reqSave = true;
     }
     ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + 46 * S));
@@ -708,20 +772,36 @@ void PageSettings(Model& m)
     Config& c = *m.cfg;
     PageHeader("设置");
 
-    Section("全队消息");
-    if (ToggleRow("##pm", "开始操控时发送", &c.partyMessage)) m.reqSave = true;
-    FocusDefault();
-    MessageField(m);
-
-    Section("声音");
-    if (SliderRow("##snd", "声音放大", &c.soundBoost, 100, 500, false, "%.0f%%")) m.reqSave = true;
+    // 怪物选择下面只放这只怪自己的设置，切换怪物时跟着换
+    KindRow(m, true);
+    float* hp = c.control == kKindRajang ? &c.rajangHp : c.control == kKindAlatreon ? &c.alatreonHp
+                : c.control == kKindVelkhana ? &c.velkhanaHp : &c.fatalisHp;
+    if (SliderRow("##monhp", "血量", hp, 10, 500, false, "%.0f%%")) m.reqSave = true;
+    float* flinch = c.control == kKindRajang ? &c.rajangFlinch : c.control == kKindAlatreon ? &c.alatreonFlinch
+                    : c.control == kKindVelkhana ? &c.velkhanaFlinch : &c.fatalisFlinch;
+    if (SliderRow("##flinch", "受击硬直", flinch, 0, 200, false, "%.0f%%")) m.reqSave = true;
+    if (SliderRow("##snd", "声音放大", &c.Mon().soundBoost, 100, 500, false, "%.0f%%")) m.reqSave = true;
+    if (SliderRow("##cancel", "取消后摇", &c.Mon().cancelPercent, 30, 100, false, "%.0f%%")) m.reqSave = true;
+    float& pre = c.Mon().preInput;
+    if (SliderRow("##preinput", "预输入窗口", &pre, kPreInputMin, kPreInputOff, false, pre >= kPreInputOff ? "不限" : "%.1f 秒", 1))
+        m.reqSave = true;
+    // 劫火、扇形火是原伤害的百分比，审判是对方最大血量的百分比
+    if (c.control == kKindFatalis) {
+        if (SliderRow("##snv", "转阶段劫火", &c.shiftNovaDamage, 0, 200, false, "%.0f%%")) m.reqSave = true;
+        if (SliderRow("##nv", "P3 劫火", &c.novaDamage, 0, 200, false, "%.0f%%")) m.reqSave = true;
+        if (SliderRow("##fan", "扇形火", &c.fanFireDamage, 0, 200, false, "%.0f%%")) m.reqSave = true;
+    }
+    if (c.control == kKindAlatreon) {
+        if (SliderRow("##jd", "审判", &c.judgmentDamage, 0, 100, false, "%.0f%% 血量")) m.reqSave = true;
+        if (ToggleRow("##climb", "再见了妈妈，今晚我就要远航", &c.novaClimb)) m.reqSave = true;
+    }
 
     Section("猎人");
     if (ToggleRow("##inv", "操控时无敌", &c.invincible)) m.reqSave = true;
     if (ToggleRow("##hide", "操控时隐藏", &c.hideHunter)) m.reqSave = true;
 
     Section("显示");
-    if (ToggleRow("##hp", "黑龙血条", &c.hpBar)) m.reqSave = true;
+    if (ToggleRow("##hp", "怪物血条", &c.hpBar)) m.reqSave = true;
     if (c.hpBar) {
         bool ch = false;
         ch |= SliderRow("##hx", "血条左右", &c.hpBarX, 0, 1600);
@@ -730,7 +810,6 @@ void PageSettings(Model& m)
         if (ch) m.reqSave = true;
     }
     if (ToggleRow("##mhp", "其他怪物血条", &c.monsterHpBar)) m.reqSave = true;
-    if (ToggleRow("##rd", "小地图以黑龙为中心", &c.radarFollow)) m.reqSave = true;
     int style = c.psButtons ? 0 : 1;
     static const char* const kStyles[] = {"PS", "Xbox"};
     if (SegRow("bs", "按键图标", &style, 2, kStyles, false)) {
@@ -745,17 +824,10 @@ void PageSettings(Model& m)
         }
     }
 
-    Section("操控");
-    if (ToggleRow("##aim", "自动瞄准最近的目标", &c.autoAim)) m.reqSave = true;
-    if (ToggleRow("##aggro", "其他怪物专打黑龙", &c.monsterAggro)) m.reqSave = true;
-
-    Section("血量");
-    if (SliderRow("##fhp", "黑龙", &c.fatalisHp, 10, 500, false, "%.0f%%")) m.reqSave = true;
-    if (SliderRow("##rhp", "金狮子", &c.rajangHp, 10, 500, false, "%.0f%%")) m.reqSave = true;
-
-    Section("劫火伤害");
-    if (SliderRow("##snv", "转阶段", &c.shiftNovaDamage, 0, 200, false, "%.0f%%")) m.reqSave = true;
-    if (SliderRow("##nv", "P3", &c.novaDamage, 0, 200, false, "%.0f%%")) m.reqSave = true;
+    Section("全队消息");
+    if (ToggleRow("##pm", "开始操控时发送", &c.partyMessage)) m.reqSave = true;
+    if (c.partyMessage)
+        for (int k = 0; k < kKinds; ++k) MessageField(m, k);
 
     Section("快捷键");
     ChipHeader("手柄", "键盘");

@@ -5,13 +5,19 @@
 # zip 根目录是 nativePC\，文件名就是盒子里显示的 mod 名。
 # 不带配置文件：插件第一次运行自己生成 JureiSojutsu.ini，这样它不归盒子管，
 # 以后用盒子更新 / 卸载都不会冲掉玩家改过的设置。（做法和 Better-IN-Q 一样）
+#
+# 2.0 起连同自制任务一起发：QuestLoaderFix.dll 负责加载（没装 QuestLoader 也行，装了且生效时它什么都不做），
+# 任务文件取 out/quest/nativePC（先跑 py -3 tools/make_quest.py 生成）。
 import hashlib, os, sys, zipfile
 
-VER = 'v1.0.2'
+VER = 'v2.0'   # 和 src/main.cpp 的 kVersion、dist/说明.txt 的标题一致
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 OUT_DIR = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'out')
 ZIP = os.path.join(OUT_DIR, 'MHWI咒灵操术 %s.zip' % VER)
 DLL = os.path.join(ROOT, 'out', 'JureiSojutsu.dll')
+QFIX = os.path.join(ROOT, 'out', 'QuestLoaderFix.dll')
+QUESTS = os.path.join(ROOT, 'out', 'quest', 'nativePC')
+QUEST_IDS = (90417, 90419, 90420, 90422, 90423, 90424, 90425)
 
 PLUG = 'nativePC/plugins/'
 DATA = PLUG + 'JureiSojutsu/'
@@ -29,7 +35,15 @@ FILES = [
     (DATA + '说明.txt', text_for_windows(os.path.join(ROOT, 'dist', '说明.txt'))),
     (DATA + 'LICENSE.txt', text_for_windows(os.path.join(ROOT, 'LICENSE'))),
     (DATA + '第三方许可-Dear ImGui.txt', text_for_windows(os.path.join(ROOT, 'third_party', 'imgui', 'LICENSE.txt'))),
+    (PLUG + 'QuestLoaderFix.dll', open(QFIX, 'rb').read()),
+    (DATA + '第三方许可-QuestLoader.txt', text_for_windows(os.path.join(ROOT, 'questfix', 'LICENSE-QuestLoader.txt'))),
 ]
+if not os.path.isdir(QUESTS):
+    sys.exit('没有 %s：先跑 py -3 tools/make_quest.py' % QUESTS)
+for d, _, names in os.walk(QUESTS):
+    for n in sorted(names):
+        p = os.path.join(d, n)
+        FILES.append(('nativePC/' + os.path.relpath(p, QUESTS).replace('\\', '/'), open(p, 'rb').read()))
 
 os.makedirs(OUT_DIR, exist_ok=True)
 if os.path.exists(ZIP):
@@ -59,6 +73,12 @@ with zipfile.ZipFile(ZIP) as z:
         print('!! DLL 里找不到版本号 %s，是不是没重新编译' % VER[1:]); bad += 1
     if '测试版'.encode('utf-8') in dll:
         print('!! DLL 是测试版'); bad += 1
+    for q in QUEST_IDS:
+        if 'nativePC/quest/questData_%05d.mib' % q not in names or 'nativePC/common/text/quest/q%05d_chS.gmd' % q not in names:
+            print('!! 少了任务 %d' % q); bad += 1
+    extra = [n for n in names if n.startswith('nativePC/quest/questData_') and int(n[-9:-4]) not in QUEST_IDS]
+    if extra:
+        print('!! 多了任务 %s' % extra); bad += 1
     doc = z.read(DATA + '说明.txt').decode('utf-8-sig')
     if VER not in doc.splitlines()[0]:
         print('!! 说明.txt 标题不是 %s' % VER); bad += 1
