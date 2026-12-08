@@ -16,7 +16,7 @@ const char* const kDefault =
     "; 咒灵操术 设置（改完保存即生效，也可以在游戏里打开设置面板修改）\r\n"
     "\r\n"
     "[General]\r\n"
-    "Version = 10          ; 设置文件的格式，别改\r\n"
+    "Version = 11          ; 设置文件的格式，别改\r\n"
     "Control = 黑龙        ; 操控哪只：黑龙、金狮子、煌黑龙 或 冰呪龙\r\n"
     "ButtonStyle = PS      ; 出招表的按键名：PS 或 Xbox\r\n"
     "Toggle = L3+R3        ; 手柄：开始 / 停止操控\r\n"
@@ -231,28 +231,28 @@ const char* const kDefault =
     "; 煌黑龙起飞后用 [AlatreonFly]，落地后用 [AlatreonMoves]，自动切换。\r\n"
     "\r\n"
     "[AlatreonMoves]       ; 煌黑龙地面招式\r\n"
-    "Cross / Mouse1            = 113           ; 闪裂绝掌击\r\n"
+    "Cross / Mouse1            = 113           ; 耳刮子\r\n"
     "Circle / E                = 114           ; 甩尾\r\n"
     "Square / Mouse2           = 137           ; 火球吐息\r\n"
-    "Triangle / R              = 154           ; 冻牙炮\r\n"
+    "Triangle / R              = 154           ; 直线冰锥\r\n"
     "R1 / F                    = 129           ; 拜年\r\n"
     "R2 / Space                = 117           ; 龙车\r\n"
-    "L1+Cross / Shift+Mouse1   = 112           ; 魔神双连击\r\n"
-    "L1+Circle / Shift+E       = 146           ; 爆炎灭碎阵\r\n"
-    "L1+Square / Shift+Mouse2  = 152           ; 地爆三星\r\n"
+    "L1+Cross / Shift+Mouse1   = 112           ; 甩头\r\n"
+    "L1+Circle / Shift+E       = 146           ; 横扫火焰\r\n"
+    "L1+Square / Shift+Mouse2  = 152           ; 大火球三连爆\r\n"
     "L1+Triangle / Shift+R     = 160           ; 三向冰锥\r\n"
-    "L1+R1 / Shift+F           = 148           ; 极炎加农\r\n"
+    "L1+R1 / Shift+F           = 148           ; 地面直线火焰\r\n"
     "L1+R2 / Shift+Space       = 121           ; 真·龙车\r\n"
-    "L1+Down / Shift+C         = 158           ; 绝对零度领域\r\n"
+    "L1+Down / Shift+C         = 158           ; 对地冻结吐息\r\n"
     "L1+Right / Shift+X        = 165           ; 周身落雷\r\n"
     "L1+Left / Shift+Z         = 167           ; 五排雷\r\n"
     "L1+Up / Shift+1           = 140           ; 后跳火球起飞\r\n"
-    "L1+L2 / Shift+Q           = 164           ; 寒岭天冰\r\n"
+    "L1+L2 / Shift+Q           = 164           ; 冰锥雨\r\n"
     "L1+L3 / Shift+2           = 170+171+173   ; 跟踪雷·纵\r\n"
     "L1+R3 / Shift+3           = 170+172+174   ; 跟踪雷·横\r\n"
     "Up / 1                    = 108           ; 转炎活性\r\n"
     "Down / C                  = 133           ; 龙魂释放\r\n"
-    "Right / X                 = 110           ; 魔龙炼化\r\n"
+    "Right / X                 = 110           ; 转龙活性\r\n"
     "Left / Z                  = 109           ; 转冰活性\r\n"
     "L2 / Q                    = 14            ; 起飞\r\n"
     "\r\n"
@@ -260,21 +260,21 @@ const char* const kDefault =
     "Cross / Mouse1            = 144           ; 对地火焰吐息\r\n"
     "Circle / E                = 115           ; 空中扫尾\r\n"
     "Square / Mouse2           = 138           ; 火球吐息\r\n"
-    "Triangle / R              = 155           ; 冻牙炮\r\n"
-    "R1 / F                    = 130           ; 胧月刹空击\r\n"
-    "R2 / Space                = 125           ; 煌尘疾风\r\n"
+    "Triangle / R              = 155           ; 直线冰锥\r\n"
+    "R1 / F                    = 130           ; 空中叩击\r\n"
+    "R2 / Space                = 125           ; 空中龙车\r\n"
     "L1+Cross / Shift+Mouse1   = 157           ; 对地冻结吐息\r\n"
-    "L1+Circle / Shift+E       = 150           ; 炎阳怒息\r\n"
-    "L1+Square / Shift+Mouse2  = 151           ; 天灭玄舞击\r\n"
-    "L1+Triangle / Shift+R     = 161           ; 冰牙连弹击\r\n"
-    "L1+R1 / Shift+F           = 149           ; 阳炎加农\r\n"
+    "L1+Circle / Shift+E       = 150           ; 空中横扫火焰\r\n"
+    "L1+Square / Shift+Mouse2  = 151           ; 空中旋转火焰\r\n"
+    "L1+Triangle / Shift+R     = 161           ; 空中扩散冰锥\r\n"
+    "L1+R1 / Shift+F           = 149           ; 空中直线火焰\r\n"
     "L1+R2 / Shift+Space       = 127           ; 空中龙车降落\r\n"
     "L1+Down / Shift+C         = 134           ; 龙魂释放\r\n"
-    "L1+Right / Shift+X        = 177           ; 沧海·螺旋\r\n"
-    "L1+Left / Shift+Z         = 176           ; 水神·青龙\r\n"
-    "L1+Up / Shift+1           = 163           ; 极冰连牙\r\n"
-    "L1+L2 / Shift+Q           = 153           ; 绝对熔点领域\r\n"
-    "L1+L3 / Shift+2           = 175           ; 照星·崩流\r\n"
+    "L1+Right / Shift+X        = 177           ; 空中旋转水流\r\n"
+    "L1+Left / Shift+Z         = 176           ; 空中横扫水流\r\n"
+    "L1+Up / Shift+1           = 163           ; 冰锥机关炮\r\n"
+    "L1+L2 / Shift+Q           = 153           ; 对地圆形火焰\r\n"
+    "L1+L3 / Shift+2           = 175           ; 空中直线水流\r\n"
     "L1+R3 / Shift+3           = 28            ; 空中后退\r\n"
     "Up / 1                    = 24            ; 急速上升\r\n"
     "Down / C                  = 25            ; 急速下降\r\n"
@@ -904,6 +904,31 @@ const LabelFix kLabelFixes10[] = {
     {kAlatreonFly, {38}, "空中侧移（左）", "空中侧步（左）"},
     {kAlatreonFly, {39}, "空中侧移（右）", "空中侧步（右）"},
 };
+// 第 11 版：煌黑龙的招式名改用 mhwi-ai 括号里的惯用名（作者 12-08 定的）。mhwi-ai 煌黑龙表括号前是正式招式名、
+// 括号里才是玩家叫的，比如「闪裂绝掌击（耳刮子）」；括号里只是区分（地面、空中、单次、开场）的照旧用括号前的
+const LabelFix kLabelFixes11[] = {
+    {kAlatreonMoves, {113}, "闪裂绝掌击", "耳刮子"},
+    {kAlatreonMoves, {154}, "冻牙炮", "直线冰锥"},
+    {kAlatreonMoves, {112}, "魔神双连击", "甩头"},
+    {kAlatreonMoves, {146}, "爆炎灭碎阵", "横扫火焰"},
+    {kAlatreonMoves, {152}, "地爆三星", "大火球三连爆"},
+    {kAlatreonMoves, {148}, "极炎加农", "地面直线火焰"},
+    {kAlatreonMoves, {158}, "绝对零度领域", "对地冻结吐息"},
+    {kAlatreonMoves, {164}, "寒岭天冰", "冰锥雨"},
+    {kAlatreonMoves, {110}, "魔龙炼化", "转龙活性"},
+    {kAlatreonFly, {155}, "冻牙炮", "直线冰锥"},
+    {kAlatreonFly, {130}, "胧月刹空击", "空中叩击"},
+    {kAlatreonFly, {125}, "煌尘疾风", "空中龙车"},
+    {kAlatreonFly, {150}, "炎阳怒息", "空中横扫火焰"},
+    {kAlatreonFly, {151}, "天灭玄舞击", "空中旋转火焰"},
+    {kAlatreonFly, {161}, "冰牙连弹击", "空中扩散冰锥"},
+    {kAlatreonFly, {149}, "阳炎加农", "空中直线火焰"},
+    {kAlatreonFly, {177}, "沧海·螺旋", "空中旋转水流"},
+    {kAlatreonFly, {176}, "水神·青龙", "空中横扫水流"},
+    {kAlatreonFly, {163}, "极冰连牙", "冰锥机关炮"},
+    {kAlatreonFly, {153}, "绝对熔点领域", "对地圆形火焰"},
+    {kAlatreonFly, {175}, "照星·崩流", "空中直线水流"},
+};
 
 // 两个键鼠组合是不是同一组键（不管写的顺序）
 static bool SameKeys(std::vector<int> a, std::vector<int> b)
@@ -986,6 +1011,13 @@ bool UpgradeConfig(Config& c)
             }
         }
         for (const LabelFix& f : kLabelFixes10)
+            for (Binding& b : c.keys[f.table])
+                if (b.label == f.from && b.seq == f.seq) b.label = f.to;
+    }
+    if (c.version <= 10 && c.fork != kKindAlatreon) {
+        // 第 10 版 → 11：煌黑龙换成惯用名（名字和招式都没改过的才换，键位改过的照样换）。
+        // 要在下面按名字补招式之前换，不然会按新名字再补出一条
+        for (const LabelFix& f : kLabelFixes11)
             for (Binding& b : c.keys[f.table])
                 if (b.label == f.from && b.seq == f.seq) b.label = f.to;
     }

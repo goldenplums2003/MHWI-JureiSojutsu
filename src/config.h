@@ -12,8 +12,9 @@ constexpr int kTables = 9;
 // 配置文件格式：低于它的读进来时补上新招式（UpgradeConfig）。3 = 加了金狮子，4 = 金狮子连招、煌黑龙，5 = 煌黑龙空中招式补全，
 // 6 = 金狮子、煌黑龙的招式名改用社区俗称，7 = 加了取消后摇（金狮子招式名换成过网友版的叫法），
 // 8 = 金狮子招式名用回第 6 版的、抓墙横扫激光带上「空气墙也是墙」，加了预输入窗口，9 = 加了冰呪龙，
-// 10 = 煌黑龙的招式按 mhwi-ai 分到地面 / 飞行表，金狮子、煌黑龙、冰呪龙的键位照黑龙的逻辑重排
-constexpr int kConfigVersion = 10;
+// 10 = 煌黑龙的招式按 mhwi-ai 分到地面 / 飞行表，金狮子、煌黑龙、冰呪龙的键位照黑龙的逻辑重排，
+// 11 = 煌黑龙的招式名改用 mhwi-ai 括号里的惯用名（闪裂绝掌击 → 耳刮子）
+constexpr int kConfigVersion = 11;
 
 // 能操控的怪物
 enum Kind { kKindFatalis = 0, kKindRajang = 1, kKindAlatreon = 2, kKindVelkhana = 3 };

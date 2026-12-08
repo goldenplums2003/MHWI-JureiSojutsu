@@ -173,15 +173,15 @@ bool Flyer(int kind) { return kind == kKindAlatreon || kind == kKindVelkhana; }
 int AlatreonEnd(int id)
 {
     switch (id) {
-    // 起飞、起飞（按距离）、急速上升（行为树里先确保在地面再放；空中放是继续往上）、龙车起飞、后跳火球起飞、寒岭天冰
+    // 起飞、起飞（按距离）、急速上升（行为树里先确保在地面再放；空中放是继续往上）、龙车起飞、后跳火球起飞、冰锥雨
     case 14: case 16: case 24: case 119: case 120: case 140: case 164:
         return kFly;
-    // 降落、急速下降（先确保在飞再放，直接落地）、空中龙车降落、对地火焰吐息（落地）、绝对熔点领域、对地冻结吐息（落地）
+    // 降落、急速下降（先确保在飞再放，直接落地）、空中龙车降落、对地火焰吐息（落地）、对地圆形火焰、对地冻结吐息（落地）
     case 18: case 25: case 127: case 143: case 153: case 156:
         return kL2;
     case 111: case 115: case 125: case 126: case 130: case 131: case 132: case 134: case 135: case 136: case 138: case 144:
     case 145: case 149: case 150: case 151: case 155: case 157: case 161: case 163: case 175: case 176: case 177: case 178:
-    case 179: case 180:                                         // 空中招式（空中扫尾、胧月刹空击、炎阳怒息、天灭玄舞击、极冰连牙、水系……）
+    case 179: case 180:                                         // 空中招式（空中扫尾、空中叩击、空中横扫火焰、空中旋转火焰、冰锥机关炮、水系……）
         return kFly;
     }
     return id >= 108 && id <= 182 ? kL2 : -1;                   // 其余招式（转属性、终结审判在内）都在地面

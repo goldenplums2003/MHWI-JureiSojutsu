@@ -404,7 +404,7 @@ int main()
             return nullptr;
         };
         const Binding* beam = find(v5.keys[kRajangMoves], "激光");
-        const Binding* sweep = find(v5.keys[kAlatreonMoves], "魔神双连击");
+        const Binding* sweep = find(v5.keys[kAlatreonMoves], "甩头");   // 头扫 → 魔神双连击（第 6 版）→ 甩头（第 11 版）
         const Binding* back = find(v5.keys[kAlatreonFly], "空中后退");
         CHECK(beam && beam->combo == ParseCombo("Cross") && sweep && sweep->combo == ParseCombo("Circle") && back &&
                   back->combo == ParseCombo("Left"),
@@ -609,10 +609,10 @@ int main()
         for (int id : {115, 130, 145, 147, 153, 163, 175}) groundOk = groundOk && !has(g, id);
         for (int id : {139, 140}) flyOk = flyOk && !has(f, id);
         CHECK(groundOk && flyOk, "空中招不在地面表，地面招不在飞行表");
-        const Binding* sweep = find(g, "爆炎灭碎阵");
+        const Binding* sweep = find(g, "横扫火焰");
         const Binding* side = find(f, "空中侧步（左）");
         CHECK(sweep && sweep->seq == std::vector<int>{146} && side && side->seq == std::vector<int>{38} && !find(f, "空中侧移（左）"),
-              "爆炎灭碎阵用 146，38 叫空中侧步（左）");
+              "横扫火焰（爆炎灭碎阵）用 146，38 叫空中侧步（左）");
 
         // 第 9 版的默认表：放反的拿掉、补到对的表里，改过的不动
         std::string e;
@@ -643,12 +643,14 @@ int main()
         const auto& ug = v9.keys[kAlatreonMoves];
         const auto& uf = v9.keys[kAlatreonFly];
         const Binding* mine = find(ug, "我的冰机枪");
-        CHECK(mine && mine->seq == std::vector<int>{163} && has(uf, 163), "改过名字的那条留在地面表，飞行表照样补上极冰连牙");
-        bool moved = !find(ug, "空中扫尾") && !find(ug, "胧月刹空击") && !find(ug, "三连火球") && !find(ug, "绝对熔点领域") &&
-                     !find(ug, "照星·崩流") && !find(uf, "后跳火球吐息") && !find(uf, "后跳火球起飞");
+        CHECK(mine && mine->seq == std::vector<int>{163} && has(uf, 163), "改过名字的那条留在地面表，飞行表照样补上冰锥机关炮");
+        // 第 9 版的名字到这里已经换成第 11 版的惯用名（胧月刹空击 → 空中叩击 等），两种都查
+        bool moved = !find(ug, "空中扫尾") && !find(ug, "胧月刹空击") && !find(ug, "空中叩击") && !find(ug, "三连火球") &&
+                     !find(ug, "绝对熔点领域") && !find(ug, "对地圆形火焰") && !find(ug, "照星·崩流") && !find(ug, "空中直线水流") &&
+                     !find(uf, "后跳火球吐息") && !find(uf, "后跳火球起飞");
         CHECK(moved, "放反的招从原来的表里拿掉了");
         // 除了改过名字的那条，两张表和新的默认表一模一样（键位、编号、名字）。
-        // 我的冰机枪留在 L1+↓ / Shift+C，新表里这个键是绝对零度领域：它补进来但不设键
+        // 我的冰机枪留在 L1+↓ / Shift+C，新表里这个键是对地冻结吐息（绝对零度领域）：它补进来但不设键
         auto same = [&](const std::vector<Binding>& got, const std::vector<Binding>& want, const char* skip, const char* noKey) {
             std::size_t n = 0;
             for (const Binding& b : got) {
@@ -660,10 +662,10 @@ int main()
             }
             return n == want.size();
         };
-        CHECK(same(ug, g, "我的冰机枪", "绝对零度领域") && same(uf, f, "", ""), "升级后地面 %zu 招、飞行 %zu 招，和新的默认表一致",
+        CHECK(same(ug, g, "我的冰机枪", "对地冻结吐息") && same(uf, f, "", ""), "升级后地面 %zu 招、飞行 %zu 招，和新的默认表一致",
               ug.size(), uf.size());
         const Binding* tail = find(uf, "空中扫尾");
-        const Binding* blast = find(uf, "绝对熔点领域");
+        const Binding* blast = find(uf, "对地圆形火焰");
         const Binding* back = find(ug, "后跳火球起飞");
         const Binding* up = find(ug, "起飞");
         const Binding* down = find(uf, "降落");
@@ -682,6 +684,34 @@ int main()
         wantG.push_back("我的冰机枪");
         CHECK(gotG == wantG && orderOf(uf) == orderOf(f), "升级后按默认表的顺序排，自己的排在最后");
         CHECK(!UpgradeConfig(v9), "升级过的不再升级");
+
+        // 第 10 版（2.0 第一版）：煌黑龙换成惯用名；改过键位的照样换，自己起的名字不动，不补出重复的
+        Config v10;
+        ParseConfig("[General]\r\nVersion = 10\r\n"
+                    "[AlatreonMoves]\r\n"
+                    "Cross / Mouse1 = 113 ; 闪裂绝掌击\r\nL1+Square / Shift+Mouse2 = 152 ; 地爆三星\r\n"
+                    "L3+Cross / Shift+4 = 154 ; 冻牙炮\r\nRight / X = 110 ; 我的魔龙炼化\r\n"
+                    "[AlatreonFly]\r\n"
+                    "R1 / F = 130 ; 胧月刹空击\r\nL1+L2 / Shift+Q = 153 ; 绝对熔点领域\r\nTriangle / R = 155 ; 冻牙炮\r\n",
+                    v10, e);
+        CHECK(UpgradeConfig(v10) && v10.version == kConfigVersion, "第 10 版升级");
+        const auto& tg = v10.keys[kAlatreonMoves];
+        const auto& tf = v10.keys[kAlatreonFly];
+        auto nOf = [](const std::vector<Binding>& list, const char* label) {
+            int n = 0;
+            for (const Binding& b : list) n += b.label == label;
+            return n;
+        };
+        const Binding* ice = find(tg, "直线冰锥");
+        CHECK(nOf(tg, "耳刮子") == 1 && nOf(tg, "大火球三连爆") == 1 && nOf(tg, "直线冰锥") == 1 && ice &&
+                  ice->combo == ParseCombo("L3+Cross") && !find(tg, "闪裂绝掌击") && !find(tg, "地爆三星") && !find(tg, "冻牙炮"),
+              "地面：旧名换成惯用名，改过键位的照样换、键位不动，没补出重复的");
+        CHECK(find(tg, "我的魔龙炼化") && nOf(tg, "转龙活性") == 1, "自己起的名字不动，转龙活性照样补上");
+        CHECK(nOf(tf, "空中叩击") == 1 && nOf(tf, "对地圆形火焰") == 1 && nOf(tf, "直线冰锥") == 1 && !find(tf, "胧月刹空击") &&
+                  !find(tf, "绝对熔点领域") && !find(tf, "冻牙炮"),
+              "飞行：旧名换成惯用名");
+        CHECK(tg.size() == g.size() + 1 && tf.size() == f.size(), "升级后地面 %zu 招（多一条自己的）、飞行 %zu 招", tg.size(),
+              tf.size());
 
         // 键位照黑龙的逻辑：不用 L3+面键，L2 地面起飞、空中降落
         int l3 = 0;
