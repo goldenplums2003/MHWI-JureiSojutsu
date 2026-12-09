@@ -49,7 +49,7 @@ using namespace game;
 
 namespace {
 
-const char* const kVersion = "2.0";
+const char* const kVersion = "2.0.1";
 
 HMODULE g_module = nullptr;
 std::wstring g_dir;
@@ -863,7 +863,15 @@ void MainUpdate(double& findMs)
     if (every > 0 && g_frame % (std::uint64_t)every == 0 && dm) DumpMonster(dm);
 }
 
-// 耗时监测：这个钩子跑在游戏主线程上，单次超过 2 毫秒就记一条（最多 20 条），排查卡顿用
+// 耗时监测：这个钩子跑在游戏主线程上。每 60 秒记一条汇总（玩家说卡时看这里）；
+// 单帧超过 16 毫秒（整整一帧）另记一条，最多 30 条
+struct PerfWindow {
+    ULONGLONG start = 0;
+    int frames = 0, slow = 0;
+    double total = 0, max = 0, scanMax = 0;
+    mons::ScanStats scan;   // 最慢那次扫描
+};
+PerfWindow g_perf;
 int g_slowLogs = 0;
 void OnMainUpdate(hook::Ctx*)
 {
@@ -871,9 +879,29 @@ void OnMainUpdate(hook::Ctx*)
     double findMs = 0;
     MainUpdate(findMs);
     const double ms = QpcMs(QpcNow() - t0);
-    if (ms > 2.0 && g_slowLogs < 20) {
+    if (ms > 16.0 && g_slowLogs < 30) {
         ++g_slowLogs;
-        Log("性能：主循环钩子耗时 %.2f ms（其中扫描怪物表 %.2f ms）", ms, findMs);
+        Log("性能：主循环钩子这一帧耗时 %.1f ms（其中扫描怪物表 %.1f ms）", ms, findMs);
+    }
+    PerfWindow& w = g_perf;
+    const ULONGLONG now = ::GetTickCount64();
+    if (!w.start) w.start = now;
+    ++w.frames;
+    w.total += ms;
+    if (ms > w.max) w.max = ms;
+    if (ms > 4.0) ++w.slow;
+    if (findMs > w.scanMax) {
+        w.scanMax = findMs;
+        w.scan = mons::LastScan();
+    }
+    if (now - w.start >= 60000) {
+        const mons::ScanStats& sc = w.scan;
+        Log("性能：近 60 秒主循环钩子平均 %.3f ms、最长 %.2f ms，超过 4 ms 的 %d 帧（共 %d 帧）；"
+            "扫描怪物表最长 %.2f ms（%s，单位 %d 个，查内存 %d 次）",
+            w.total / w.frames, w.max, w.slow, w.frames, w.scanMax,
+            !sc.walked ? "未走链表" : sc.cut ? "链表未走完" : "走了链表", sc.units, sc.queries);
+        w = PerfWindow{};
+        w.start = now;
     }
 }
 
@@ -1489,7 +1517,8 @@ DWORD WINAPI Worker(LPVOID)
     ::CreateDirectoryW(dir.c_str(), nullptr);
     g_dir = dir;
     LogInit(dir + L"JureiSojutsu.log");
-    Log("咒灵操术 %s（构建 %s %s）：启动", kVersion, __DATE__, __TIME__);
+    // 带上文件位置：有玩家在 MOD 盒子里停用了还在加载，多半是游戏目录里另有一份（手动解压的、盒子还原的旧版）
+    Log("咒灵操术 %s（构建 %s %s）：启动，文件 %s", kVersion, __DATE__, __TIME__, ToUtf8(path).c_str());
     control::SetDataDir(dir);
     ReloadConfig(true);
 

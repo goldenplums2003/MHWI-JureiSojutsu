@@ -61,6 +61,31 @@ int main()
     CHECK(sumA == sumB, "两种读法结果一致");
     CHECK(msB * 5 < msA, "扫一遍：逐个查 %.3f ms，Reader %.3f ms", msA, msB);
 
+    // 读不了的区域也记住：沿链表走时大量读到这种地方，以前每读一次问一次系统
+    {
+        game::Reader nr;
+        auto* res = static_cast<std::uint8_t*>(::VirtualAlloc(nullptr, 0x100000, MEM_RESERVE, PAGE_NOACCESS));
+        const std::uintptr_t r0 = reinterpret_cast<std::uintptr_t>(res);
+        std::uintptr_t got = 0;
+        for (int i = 0; i < 200; ++i) got |= nr.P(r0 + i * 0x1000);
+        CHECK(got == 0 && nr.queries == 1, "只保留未提交的一块：读 200 处都不读，问系统 %d 次", nr.queries);
+        // 32 块可读区域轮流读两遍：第二遍都在缓存里
+        std::uint8_t* blocks[32];
+        for (auto*& b : blocks) {
+            b = static_cast<std::uint8_t*>(::VirtualAlloc(nullptr, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+            b[8] = 7;
+        }
+        game::Reader cr;
+        int sum = 0;
+        for (int round = 0; round < 2; ++round)
+            for (auto* b : blocks) sum += cr.Rd<std::uint8_t>(reinterpret_cast<std::uintptr_t>(b) + 8);
+        CHECK(sum == 7 * 64 && cr.queries == 32, "32 块轮流读两遍：问系统 %d 次", cr.queries);
+        CHECK(cr.Rd<std::uint8_t>(r0) == 0 && cr.Rd<std::uint8_t>(reinterpret_cast<std::uintptr_t>(blocks[0]) + 8) == 7,
+              "读过不能读的地方之后，能读的照样读得到");
+        for (auto* b : blocks) ::VirtualFree(b, 0, MEM_RELEASE);
+        ::VirtualFree(res, 0, MEM_RELEASE);
+    }
+
     // 场地灯光：假的 sLightLinker + rLightLinker（12-06 游戏里实测 st417：槽 0、条目数 6，煌黑龙转冰切到第 8 套）
     {
         auto* mem = static_cast<std::uint8_t*>(::VirtualAlloc(nullptr, 0x2000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));

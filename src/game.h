@@ -209,14 +209,22 @@ public:
         for (const Range& r : r_)
             if (a >= r.lo && a + n <= r.hi) return true;
         if (a < 0x10000) return false;
+        for (const Range& r : bad_)   // 查过读不了的区域：不再问系统（沿链表走时大量落在这种地方）
+            if (a >= r.lo && a < r.hi) return false;
         MEMORY_BASIC_INFORMATION mbi{};
+        ++queries;
         if (!::VirtualQuery(reinterpret_cast<LPCVOID>(a), &mbi, sizeof(mbi))) return false;
-        if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
         const std::uintptr_t lo = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress);
+        if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+            bad_[nextBad_] = {lo, lo + mbi.RegionSize};
+            nextBad_ = (nextBad_ + 1) % kBad;
+            return false;
+        }
         r_[next_] = {lo, lo + mbi.RegionSize};
         next_ = (next_ + 1) % kRanges;
         return a + n <= lo + mbi.RegionSize;
     }
+    int queries = 0;   // 问了系统几次（性能日志用）
     template <class T> T Rd(std::uintptr_t a)
     {
         T v{};
@@ -226,12 +234,13 @@ public:
     std::uintptr_t P(std::uintptr_t a) { return Rd<std::uintptr_t>(a); }
 
 private:
-    static constexpr int kRanges = 8;
+    static constexpr int kRanges = 32, kBad = 16;
     struct Range {
         std::uintptr_t lo = 0, hi = 0;
     };
     Range r_[kRanges];
-    int next_ = 0;
+    Range bad_[kBad];
+    int next_ = 0, nextBad_ = 0;
 };
 
 // 当前灯光链接文件有几套灯光（照抄切换灯光函数里的取法）；槽号不对、文件没加载、读不到时返回 -1

@@ -10,7 +10,7 @@
 # 任务文件取 out/quest/nativePC（先跑 py -3 tools/make_quest.py 生成）。
 import hashlib, os, sys, zipfile
 
-VER = 'v2.0'   # 和 src/main.cpp 的 kVersion、dist/说明.txt 的标题一致
+VER = 'v2.0.1'   # 和 src/main.cpp 的 kVersion、dist/说明.txt 的标题一致
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 OUT_DIR = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'out')
 ZIP = os.path.join(OUT_DIR, 'MHWI咒灵操术 %s.zip' % VER)
