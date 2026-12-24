@@ -93,6 +93,36 @@ int main()
         CHECK(desc.find("E9") != std::string::npos && desc.find("跳到") != std::string::npos, "失败日志能写出开头字节和跳转目标");
     }
 
+    // SharpPluginLoader（Reloaded.Hooks）先挂过的开头：jmp [绝对地址]，指针放在低 2GB（12-24 LaunchAction 就是这样装不上）
+    {
+        std::uint8_t* slot = nullptr;
+        for (std::uintptr_t a = 0x10000000; a < 0x70000000 && !slot; a += 0x10000)
+            slot = static_cast<std::uint8_t*>(::VirtualAlloc(reinterpret_cast<void*>(a), 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+        CHECK(slot, "低 2GB 要到一页");
+        std::uint8_t* g = fn + 0x600;
+        std::uint8_t* other = fn + 0x680;   // 别人的钩子：mov eax,88 ; ret
+        const std::uint8_t ob[] = {0xB8, 88, 0, 0, 0, 0xC3};
+        std::memcpy(other, ob, sizeof(ob));
+        const std::uint64_t to = reinterpret_cast<std::uint64_t>(other);
+        std::memcpy(slot + 0x58, &to, 8);
+        std::uint8_t jb[] = {0xFF, 0x24, 0x25, 0, 0, 0, 0, 0x90, 0x90, 0x48, 0x8B, 0xD9};
+        const std::uint32_t at = (std::uint32_t)reinterpret_cast<std::uintptr_t>(slot + 0x58);
+        std::memcpy(jb + 3, &at, 4);
+        std::memcpy(g, jb, sizeof(jb));
+        std::vector<std::uint8_t> d;
+        const std::size_t n = hook::CopyPrologue(lo + 0x600, 5, d);
+        CHECK(n == 7, "开头是 jmp [绝对地址]：搬 7 字节（%zu）", n);
+        g_skip = false;
+        g_seenRcx = 0;
+        CHECK(n && hook::InstallEntryHook(lo + 0x600, n, Handler, d.data(), d.size()), "挂在 SharpPluginLoader 的跳转上");
+        using H = std::uint64_t (*)(std::uint64_t);
+        const std::uint64_t r = reinterpret_cast<H>(g)(5);
+        CHECK(r == 88 && g_seenRcx == 5, "先走自己的判断，再走它的钩子（%llu）", (unsigned long long)r);
+        g_skip = true;
+        CHECK(reinterpret_cast<H>(g)(6) == 0x1234, "跳过时不走它的钩子");
+        g_skip = false;
+    }
+
     // InstallDetour：开头带 RIP 相对 lea 的函数（游戏里自由任务计数那个就是这样）
     //   xor eax,eax ; lea rcx,[rip+data] ; mov eax,[rcx] ; ret      data = 1234
     {
@@ -161,6 +191,45 @@ int main()
         h = hook::FindBits(u, sizeof(buf), "........ ........ 00001000 01010110");
         CHECK(h.size() == 1 && h[0] == u + 10, "前面全是不管的位也能找（%zu）", h.size());
         CHECK(hook::FindBits(u, sizeof(buf), "0100100").empty(), "不足 8 位的特征码不算");
+    }
+
+    // 别的插件同时在改同一页（用老写法：改成可写 → 写 → 还原成只读）：我们不能崩，也不能把它弄崩，写进去的要对
+    {
+        static std::uintptr_t* pg = static_cast<std::uintptr_t*>(::VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+        static volatile LONG stop = 0, rivals = 0, torn = 0;
+        static const std::uintptr_t kA = 0x1111111111111111ull, kB = 0x2222222222222222ull;
+        pg[0] = kA;
+        DWORD old = 0;
+        ::VirtualProtect(pg, 4096, PAGE_READONLY, &old);
+        HANDLE th[2];
+        th[0] = ::CreateThread(nullptr, 0, [](LPVOID) -> DWORD {
+            while (!stop) {
+                DWORD o = 0, t = 0;
+                if (!::VirtualProtect(pg + 64, 8, PAGE_EXECUTE_READWRITE, &o)) continue;
+                *const_cast<volatile std::uintptr_t*>(pg + 64) = (std::uintptr_t)rivals;
+                ::VirtualProtect(pg + 64, 8, o, &t);
+                ::InterlockedIncrement(&rivals);
+            }
+            return 0;
+        }, nullptr, 0, nullptr);
+        th[1] = ::CreateThread(nullptr, 0, [](LPVOID) -> DWORD {
+            while (!stop) {
+                const std::uintptr_t v = *const_cast<volatile std::uintptr_t*>(pg);
+                if (v != kA && v != kB) ::InterlockedIncrement(&torn);
+            }
+            return 0;
+        }, nullptr, 0, nullptr);
+        while (!rivals) ::Sleep(0);
+        int bad = 0;
+        for (int i = 0; i < 50000; ++i) {
+            const std::uintptr_t v = (i & 1) ? kA : kB;
+            if (!hook::WriteMem(reinterpret_cast<std::uintptr_t>(pg), &v, 8) || pg[0] != v) ++bad;
+        }
+        stop = 1;
+        ::WaitForMultipleObjects(2, th, TRUE, 5000);
+        const long other = rivals, half = torn;
+        CHECK(bad == 0 && other > 100, "和别的插件抢同一页写 5 万次：没崩，都写对了（错 %d 次，对方写了 %ld 次）", bad, other);
+        CHECK(half == 0, "别的线程没读到半截指针（%ld 次）", half);
     }
 
     std::printf("\n%s（%d 项失败）\n", g_fail ? "有失败" : "全部通过", g_fail);

@@ -49,7 +49,7 @@ using namespace game;
 
 namespace {
 
-const char* const kVersion = "2.0.1";
+const char* const kVersion = "2.0.2";
 
 HMODULE g_module = nullptr;
 std::wstring g_dir;

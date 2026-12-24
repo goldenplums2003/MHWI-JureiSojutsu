@@ -149,13 +149,24 @@ std::uintptr_t Commit(const Emitter& e)
 
 bool WriteMem(std::uintptr_t addr, const void* bytes, std::size_t n)
 {
-    DWORD old = 0;
-    if (!::VirtualProtect(reinterpret_cast<void*>(addr), n, PAGE_EXECUTE_READWRITE, &old)) return false;
-    std::memcpy(reinterpret_cast<void*>(addr), bytes, n);
-    DWORD tmp = 0;
-    ::VirtualProtect(reinterpret_cast<void*>(addr), n, old, &tmp);
-    ::FlushInstructionCache(::GetCurrentProcess(), reinterpret_cast<void*>(addr), n);
-    return true;
+    // 别的插件可能同时在改同一页：它改完把页还原成只读，我们这时候直接写就崩（12-24 Better-IN-Q 和咒灵操术
+    // 启动时前后几毫秒改同一张 DirectInput 虚表撞上过）。交给系统写，写不进去只返回失败，隔一会儿重来
+    constexpr DWORD kExec = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    void* const at = reinterpret_cast<void*>(addr);
+    for (int i = 0; i < 100; ++i) {
+        DWORD old = 0, tmp = 0;
+        if (!::VirtualProtect(at, n, PAGE_EXECUTE_READWRITE, &old)) return false;
+        SIZE_T done = 0;
+        const bool ok = ::WriteProcessMemory(::GetCurrentProcess(), at, bytes, n, &done) && done == n;
+        // 数据页不还原成只读：别的插件可能正写到一半，还原了崩的就是它
+        ::VirtualProtect(at, n, (old & kExec) ? old : PAGE_READWRITE, &tmp);
+        if (ok) {
+            ::FlushInstructionCache(::GetCurrentProcess(), at, n);
+            return true;
+        }
+        ::Sleep(i < 20 ? 0 : 1);
+    }
+    return false;
 }
 
 bool PatchJump(std::uintptr_t site, std::size_t len, std::uintptr_t stub)
@@ -413,7 +424,7 @@ bool CanRead(std::uintptr_t a, std::size_t n)
     return a + n <= reinterpret_cast<std::uintptr_t>(mi.BaseAddress) + mi.RegionSize;
 }
 
-// 开头是别的模组写的跳转：jmp rel32（5 字节），或 jmp [rip+x]（6 字节，后面常跟 8 字节目标地址）。
+// 开头是别的模组写的跳转：jmp rel32（5 字节）、jmp [rip+x]（6 字节，后面常跟 8 字节目标地址）、jmp [绝对地址]（7 字节）。
 // 是的话给出跳到哪、这条跳转占几个字节
 bool ForeignJump(std::uintptr_t site, std::uintptr_t* target, std::size_t* len)
 {
@@ -431,6 +442,15 @@ bool ForeignJump(std::uintptr_t site, std::uintptr_t* target, std::size_t* len)
         if (!CanRead(slot, 8)) return false;
         std::memcpy(target, reinterpret_cast<const void*>(slot), 8);
         *len = 6;
+        return *target != 0;
+    }
+    // jmp [绝对地址]（7 字节，地址在低 2GB）：SharpPluginLoader 用的 Reloaded.Hooks 写的是这种
+    if (p[0] == 0xFF && p[1] == 0x24 && p[2] == 0x25) {
+        std::memcpy(&rel, p + 3, 4);
+        const std::uintptr_t slot = (std::uintptr_t)(std::intptr_t)rel;
+        if (!CanRead(slot, 8)) return false;
+        std::memcpy(target, reinterpret_cast<const void*>(slot), 8);
+        *len = 7;
         return *target != 0;
     }
     return false;
