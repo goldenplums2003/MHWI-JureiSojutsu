@@ -1,5 +1,5 @@
 #!/bin/sh
-# 用 w64devkit (MinGW-w64) 构建。  sh build.sh [dll|roar|net|netlocal|netplay|quest|test|all]   默认 all
+# 用 w64devkit (MinGW-w64) 构建。  sh build.sh [dll|roar|net|netlocal|netplay|netproxy|quest|test|all]   默认 all
 #   roar = 录宣传片用的特殊版 out/roar/JureiSojutsu.dll：开场定身中一开始操控，四只怪一起吼（不进发布包）
 #   net = 联机通道测试 JureiNetTest.dll；quest = 自制任务加载 QuestLoaderFix.dll
 set -e
@@ -90,6 +90,28 @@ if [ "$WHAT" = "netplay" ]; then
     FAKE_ID=0x0110000100000002 FAKE_PEER_ID=0x0110000100000001 FAKE_PORT=47012 FAKE_PEER_PORT=47011 ./out/netplay_host.exe "$W\np_b" 16 乙 > out/np_b.log
     wait
     for d in np_a np_b; do echo "== $d"; cat out/$d.log; done
+fi
+
+# steam_api64.dll 是转发层时（真正的库改名 steam_api64_o.dll）：甲的转发层一加载就填好指针，乙的晚 1.5 秒。
+# 两边都不能崩，都要走旧版接口。只看能不能连上，跑 6 秒
+if [ "$WHAT" = "netproxy" ] || [ "$WHAT" = "all" ]; then
+    g++ -shared -O2 -std=c++17 -static -Wall -DFAKE_OLD_SDK -o out/fake_steam_api64_old.dll tests/fake_steam.cpp -lws2_32
+    g++ -shared -O2 -std=c++17 -static -Wall -Wl,--export-all-symbols -o out/fake_steam_proxy.dll tests/fake_steam_proxy.cpp
+    g++ $COMMON -municode -o out/netplay_host.exe tests/netplay_host.cpp src/netplay.cpp src/link.cpp src/config.cpp src/keys.cpp
+    for d in px_a px_b; do
+        rm -rf out/$d; mkdir -p out/$d
+        cp out/fake_steam_proxy.dll out/$d/steam_api64.dll
+        cp out/fake_steam_api64_old.dll out/$d/steam_api64_o.dll
+    done
+    W=$(cygpath -w "$PWD/out")
+    FAKE_PROXY_DELAY=0 FAKE_ID=0x0110000100000001 FAKE_PEER_ID=0x0110000100000002 FAKE_PORT=47021 FAKE_PEER_PORT=47022 ./out/netplay_host.exe "$W\px_a" 6 甲 > out/px_a.log &
+    PXA=$!
+    FAKE_PROXY_DELAY=1500 FAKE_ID=0x0110000100000002 FAKE_PEER_ID=0x0110000100000001 FAKE_PORT=47022 FAKE_PEER_PORT=47021 ./out/netplay_host.exe "$W\px_b" 6 乙 > out/px_b.log
+    wait $PXA
+    for d in px_a px_b; do
+        grep -q "Steam 就绪（旧版接口）" out/$d.log && grep -q "对方设置 收到且对" out/$d.log || { echo "FAIL $d"; cat out/$d.log; exit 1; }
+    done
+    echo "转发层：两边都连上了"
 fi
 
 # 联机测试的本机联调：两个进程各带一份假 steam_api64.dll，用本机 UDP 互发 20 秒，看两边日志

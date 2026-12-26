@@ -76,10 +76,29 @@ struct Api {
     void* friends = nullptr;
 } S;
 
+// 有的玩家的 steam_api64.dll 是转发层：导出的函数只有一条 jmp [指针]，指针由它启动时去真正的 Steam 库里取。
+// 指针还空着（它没初始化完，或者真正的库里没有这个函数）时，函数看着有，一调就跳到空地址崩溃
+bool EmptyForwarder(const void* f)
+{
+    std::uint8_t b[8] = {};
+    SIZE_T got = 0;
+    const HANDLE me = ::GetCurrentProcess();
+    if (!::ReadProcessMemory(me, f, b, sizeof(b), &got) || got != sizeof(b)) return true;
+    const int k = b[0] == 0x48 ? 1 : 0;   // 48 FF 25 或 FF 25
+    if (b[k] != 0xFF || b[k + 1] != 0x25) return false;
+    std::int32_t d = 0;
+    std::memcpy(&d, b + k + 2, 4);
+    const void* to = nullptr;
+    const std::uint8_t* at = static_cast<const std::uint8_t*>(f) + k + 6 + d;
+    return !::ReadProcessMemory(me, at, &to, sizeof(to), &got) || got != sizeof(to) || !to;
+}
+
 template <class F>
 bool Sym(HMODULE m, const char* name, F& f, std::string& missing)
 {
-    f = reinterpret_cast<F>(::GetProcAddress(m, name));
+    FARPROC p = ::GetProcAddress(m, name);
+    if (p && EmptyForwarder(reinterpret_cast<const void*>(p))) p = nullptr;
+    f = reinterpret_cast<F>(p);
     if (!f) missing += std::string(missing.empty() ? "" : "、") + name;
     return f != nullptr;
 }
@@ -95,6 +114,7 @@ bool LoadApi(HMODULE m, std::string& missing)
     fresh &= Sym(m, "SteamAPI_SteamMatchmaking_v009", S.mmIf, newMissing);
     fresh &= Sym(m, "SteamAPI_SteamUser_v020", S.userIf, newMissing);
     fresh &= Sym(m, "SteamAPI_SteamFriends_v017", S.friendsIf, newMissing);
+    S.oldSdk = false;
     if (!fresh) {
         old &= Sym(m, "SteamClient", S.client, oldMissing);
         old &= Sym(m, "SteamAPI_GetHSteamPipe", S.getPipe, oldMissing);
@@ -324,14 +344,20 @@ DWORD WINAPI Worker(LPVOID)
 {
     // 等游戏初始化 Steam
     const ULONGLONG t0 = ::GetTickCount64();
-    bool loaded = false;
+    ULONGLONG seenAt = 0;
     for (;;) {
         if (!g_run.load()) return 0;
-        HMODULE m = ::GetModuleHandleW(L"steam_api64.dll");
-        if (m && !loaded) {
+        // 每一轮都重新取接口：刚加载时取到的可能是转发层还没填好的空壳（见 EmptyForwarder）。
+        // 缺接口也先等着，30 秒后还缺才算真的没有
+        bool loaded = false;
+        if (HMODULE m = ::GetModuleHandleW(L"steam_api64.dll")) {
             std::string missing;
-            if (!LoadApi(m, missing)) { Log("联机：Steam 缺少接口 %s，联机操控不可用", missing.c_str()); return 0; }
-            loaded = true;
+            loaded = LoadApi(m, missing);
+            if (!seenAt) seenAt = ::GetTickCount64();
+            if (!loaded && ::GetTickCount64() - seenAt > 30000) {
+                Log("联机：Steam 缺少接口 %s，联机操控不可用", missing.c_str());
+                return 0;
+            }
         }
         if (loaded && S.getUser() != 0) {
             if (!S.oldSdk) {
